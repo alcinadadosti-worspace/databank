@@ -25,8 +25,23 @@ describe('legacy card routing (mirrors getUnitRecords)', () => {
 
   it('store and VD gestores registered under the channels go to their own card', () => {
     expect(legacyUnitNameFor({ name: 'Mariane Santos Sousa', leader_id: 6 })).toBe('Loja Penedo');
-    expect(legacyUnitNameFor({ name: 'Erick Café Santos Júnior', leader_id: 1 })).toBe('Supervisoras Penedo');
+    expect(legacyUnitNameFor({ name: 'Erick Café Santos Júnior', leader_id: 1 })).toBe('Supervisoras VD Palmeira');
     expect(legacyUnitNameFor({ name: 'Leidiane Souza', leader_id: 6 })).toBeNull();
+  });
+
+  it('Nov/2026 VD swap: each leader keeps the id and takes over the next team', () => {
+    expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: 7 })).toBe('Supervisoras VD Palmeira');            // Erick
+    expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: 9 })).toBe('Supervisoras VD Penedo');              // Ana Clara
+    expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: 19 })).toBe('Salão de vendas Penedo');             // Gessica
+    expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: 20 })).toBe('Salão de vendas Palmeira dos Indios'); // Jordelle
+    expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: 4 })).toBeNull();                                  // Jonathan left
+    // The new leaders are also Romulo's (1) employees and sit in their own card
+    expect(legacyUnitNameFor({ name: 'Gessica Aparecida Dos Santos', leader_id: 1 })).toBe('Salão de vendas Penedo');
+    expect(resolveUnitName({ name: 'Jordelle Meygre Costa De Oliveira', leader_id: 1, unit_name: 'Salão de vendas Palmeira dos Indios' }))
+      .toBe('Salão de vendas Palmeira dos Indios');
+    expect(UNIT_CARD_LEADER.get('Salão de vendas Penedo')).toBe(19);
+    expect(UNIT_CARD_LEADER.get('Salão de vendas Palmeira dos Indios')).toBe(20);
+    expect(UNIT_CARD_LEADER.has('VD Palmeira dos Indios')).toBe(false);
   });
 
   it('everyone else follows the gestor', () => {
@@ -54,7 +69,7 @@ describe('unit_name only counts while it belongs to the current gestor', () => {
     expect(explicitUnitNameFor({ leader_id: 11, unit_name: 'Loja Coruripe' })).toBe('Loja Coruripe');
     expect(explicitUnitNameFor({ leader_id: 12, unit_name: 'Loja Penedo' })).toBe('Loja Penedo');
     expect(explicitUnitNameFor({ leader_id: 6, unit_name: 'Loja Penedo' })).toBe('Loja Penedo');   // Mariane
-    expect(explicitUnitNameFor({ leader_id: 1, unit_name: 'Supervisoras Penedo' })).toBe('Supervisoras Penedo'); // Erick
+    expect(explicitUnitNameFor({ leader_id: 1, unit_name: 'Supervisoras VD Palmeira' })).toBe('Supervisoras VD Palmeira'); // Erick
     expect(explicitUnitNameFor({ leader_id: 11, unit_name: null })).toBeNull();
   });
 });

@@ -148,7 +148,7 @@ describe('buildEmployeeTransfer', () => {
     expect(buildEmployeeTransfer({ leader_id: 3 }, tctx())).toEqual({
       ok: true,
       update: { leader_id: 3, unit_name: null },
-      card_before: 'Supervisoras Penedo',
+      card_before: 'Supervisoras VD Palmeira', // leader 7's card since the Nov/2026 VD swap
       card_after: 'Supervisoras de base',
     });
   });

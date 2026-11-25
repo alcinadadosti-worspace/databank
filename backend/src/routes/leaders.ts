@@ -15,6 +15,7 @@ const DEV_PASSWORD_HASH = '$2b$10$8K1p/wKQKRRqXk8XgXr5/.XKNz.6vqPZjvr.Bp0F5xX8qD
 // Manager email authentication mapping
 // TODO: Move to database for better maintainability
 // rafaela@cpalcina.com removed in Nov/2026 (dismissed; her team went to Michaell)
+// jontahenrique@gmail.com removed in Nov/2026 (Jonathan left; Erick and Jordelle took his teams)
 const MANAGER_EMAILS: Record<string, string> = {
   'marianessousa02@gmail.com': 'Mariane Santos Sousa',
   'kemillyrafaelly05@hotmail.com': 'Kemilly Rafaelly Souza Silva',
@@ -26,7 +27,8 @@ const MANAGER_EMAILS: Record<string, string> = {
   'joao_tavares_17@hotmail.com': 'Joao Antonio Tavares Santos',
   'carloscontato148@gmail.com': 'Carlos Eduardo Silva De Oliveira',
   'claramatoschagas@gmail.com': 'Ana Clara de Matos Chagas',
-  'jontahenrique@gmail.com': 'Jonathan Henrique da Conceição Silva',
+  'vendadiretacpalcina@gmail.com': 'Gessica Aparecida Dos Santos',
+  'superboticario12234@gmail.com': 'Jordelle Meygre Costa De Oliveira',
   'michael@cpalcina.com': 'Michaell Jean Nunes De Carvalho',
   'tomas.cpalcina@gmail.com': 'Tomás Azevedo Santos',
   'suzana@cpalcina.com': 'Suzana Martins Tavares',
@@ -139,7 +141,7 @@ router.get('/', async (req: Request, res: Response) => {
   try {
     const sector = req.query.sector as string | undefined;
     const allLeaders = await queries.getAllLeaders();
-    // Hide leaders that are just employees (Ravy 16) or no longer at the company (Rafaela 14)
+    // Hide leaders that are just employees (Ravy 16) or no longer on the platform (Rafaela 14, Jonathan 4)
     const visibleLeaders = allLeaders.filter(l => !queries.HIDDEN_LEADER_IDS.includes(l.id));
     const leaders = sector
       ? visibleLeaders.filter(l => l.sector === sector)

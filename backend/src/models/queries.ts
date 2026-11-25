@@ -70,9 +70,11 @@ function invalidateCaches() {
 
 /**
  * Leaders kept only for history, never offered as a gestor: 16 is just an employee (Ravy);
- * 14 is Rafaela Alves Mendes, dismissed in Nov/2026 — her RH team went to Michaell (13).
+ * 14 is Rafaela Alves Mendes, dismissed in Nov/2026 — her RH team went to Michaell (13);
+ * 4 is Jonathan Henrique, out of the platform in Nov/2026 — Erick (7) took his supervisoras
+ * and Jordelle (20) the Salão de vendas Palmeira.
  */
-export const HIDDEN_LEADER_IDS: readonly number[] = [14, 16];
+export const HIDDEN_LEADER_IDS: readonly number[] = [4, 14, 16];
 
 export async function getAllLeaders(): Promise<Leader[]> {
   if (leadersCache) return leadersCache;
@@ -1337,10 +1339,10 @@ export async function getUnjustifiedRecordsByLeader(
 const UNIT_NAMES_MAP: Record<number, string> = {
   2: 'Logistica',
   3: 'VD Penedo',
-  4: 'VD Palmeira dos Indios',
+  // 4: Jonathan left in Nov/2026 (hidden leader)
   5: 'Dados TI',
-  7: 'Supervisoras Penedo',           // Erick Café - VD team
-  9: 'Salão de vendas Penedo',        // Ana Clara - VD team
+  7: 'Supervisoras VD Palmeira',      // Erick Café - Jonathan's old team since Nov/2026
+  9: 'Supervisoras VD Penedo',        // Ana Clara - Erick's old team since Nov/2026
   10: 'Loja Sao Sebastiao',           // Kemilly
   11: 'Loja Coruripe',                // Maria Taciane
   12: 'Loja Penedo',                  // Mariane (came from Maria Taciane in Oct/2026)
@@ -1349,6 +1351,8 @@ const UNIT_NAMES_MAP: Record<number, string> = {
   15: 'Marketing',
   17: 'Financeiro/Administrativo',    // Tomás - sub-líder do Financeiro
   18: 'Loja Palmeira dos Indios',     // Keliany (também Loja Sustentável Palmeira)
+  19: 'Salão de vendas Penedo',       // Gessica - Ana Clara's old team since Nov/2026
+  20: 'Salão de vendas Palmeira dos Indios', // Jordelle - came out of Jonathan's team in Nov/2026
 };
 
 export async function getReviewedJustifications(
@@ -1549,17 +1553,21 @@ const UNIT_NAMES: Record<number, string> = {
   // 1: 'Canal VD' - removed, leaders moved to their respective VD units
   2: 'Logistica Penedo',
   3: 'Supervisoras de base',          // Joao Antonio - VD team
-  4: 'VD Palmeira dos Indios',
+  // 4: 'VD Palmeira dos Indios' - Jonathan left in Nov/2026: the supervisoras went to
+  //    Erick (7) and the Salão de vendas Palmeira to Jordelle (20)
   5: 'Dados TI',
   // 6: 'Canal Loja' - removed, leaders moved to their respective stores
-  7: 'Supervisoras Penedo',           // Erick Café - VD team
-  9: 'Salão de vendas Penedo',        // Ana Clara - VD team
+  // Nov/2026 VD swap: each leader keeps their id and takes over the next team
+  7: 'Supervisoras VD Palmeira',      // Erick Café - Jonathan's old team (was 'Supervisoras Penedo')
+  9: 'Supervisoras VD Penedo',        // Ana Clara - Erick's old team (was 'Salão de vendas Penedo')
   // 10, 11, 18: Kemilly, Maria Taciane and Keliany have virtual units (handled separately)
   12: 'Loja Penedo',                  // Mariane (came from Maria Taciane in Oct/2026)
   13: 'Financeiro/Administrativo',    // Michaell — Tomás here; the RH team in 'Gente e Cultura' (UNIT_OPTIONS_BY_LEADER)
   // 14: 'Gente e Cultura' - Rafaela dismissed in Nov/2026, the card belongs to Michaell (13) now
   15: 'Marketing',
   17: 'Financeiro/Administrativo',    // Tomás — the Financeiro team
+  19: 'Salão de vendas Penedo',       // Gessica - Ana Clara's old team since Nov/2026
+  20: 'Salão de vendas Palmeira dos Indios', // Jordelle - came out of Jonathan's team in Nov/2026
 };
 
 // Employees that belong to Logistica Palmeira dos Indios (split from leader_id=2)
@@ -1617,9 +1625,9 @@ const LOJA_SUSTENTAVEL_PALMEIRA_EMPLOYEES = [
 const STORE_LEADER_MAPPING: Record<string, number> = {
   'maria taciane pereira barbosa': 11,      // → Loja Coruripe
   'kemilly rafaelly souza silva': 10,       // → Loja Sao Sebastiao
-  'ana clara de matos chagas': 9,           // → Salão de vendas Penedo
-  'erick café santos júnior': 7,            // → Supervisoras Penedo
-  'erick cafe santos junior': 7,            // → Supervisoras Penedo (without accent)
+  'ana clara de matos chagas': 9,           // → Supervisoras VD Penedo
+  'erick café santos júnior': 7,            // → Supervisoras VD Palmeira
+  'erick cafe santos junior': 7,            // → Supervisoras VD Palmeira (without accent)
   'mariane santos sousa': 12,               // → Loja Penedo
   // Leidiane Souza excluded - Alta Liderança
 };
@@ -1628,11 +1636,12 @@ const STORE_LEADER_MAPPING: Record<string, number> = {
 const VD_LEADER_MAPPING: Record<string, number> = {
   'joao antonio tavares santos': 3,              // → VD Penedo
   'joão antonio tavares santos': 3,              // → VD Penedo (with accent)
-  'jonathan henrique da conceição silva': 4,     // → VD Palmeira dos Indios
-  'jonathan henrique da conceicao silva': 4,     // → VD Palmeira dos Indios (without accent)
-  'ana clara de matos chagas': 9,                // → Salão de vendas Penedo
-  'erick café santos júnior': 7,                 // → Supervisoras Penedo
-  'erick cafe santos junior': 7,                 // → Supervisoras Penedo (without accent)
+  // Jonathan Henrique (4) left in Nov/2026
+  'ana clara de matos chagas': 9,                // → Supervisoras VD Penedo
+  'erick café santos júnior': 7,                 // → Supervisoras VD Palmeira
+  'erick cafe santos junior': 7,                 // → Supervisoras VD Palmeira (without accent)
+  'gessica aparecida dos santos': 19,            // → Salão de vendas Penedo
+  'jordelle meygre costa de oliveira': 20,       // → Salão de vendas Palmeira dos Indios
 };
 
 /**
@@ -1744,10 +1753,11 @@ const UNIT_SORT_ORDER: Record<string, number> = {
   'Loja Sao Sebastiao': 5,
   'Loja Sustentável Palmeira': 6,
   'Loja Teotonio Vilela': 7,
-  'Salão de vendas Penedo': 8,
-  'Supervisoras de base': 9,
-  'Supervisoras Penedo': 10,
-  'VD Palmeira dos Indios': 11,
+  'Salão de vendas Palmeira dos Indios': 8,
+  'Salão de vendas Penedo': 9,
+  'Supervisoras de base': 10,
+  'Supervisoras VD Palmeira': 11,
+  'Supervisoras VD Penedo': 12,
   // All other units will get a high number and sort alphabetically
 };
 

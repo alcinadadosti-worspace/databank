@@ -112,7 +112,7 @@ export function daysAgo(days: number): string {
  * each store leader in her own store, so Mariane (48, the only one who punches)
  * sits in "Loja Penedo" and Leidiane's panel showed "Nenhuma unidade" although she
  * is the one who adjusts her. Only Leidiane asked for this: the same rule would put
- * Ana Clara, Erick and Jonathan on Romulo's (1) panel.
+ * Ana Clara, Erick, Gessica and Jordelle on Romulo's (1) panel.
  */
 const SHOWS_DIRECT_REPORTS_FROM_OTHER_UNITS = new Set([6]);
 
