@@ -1560,7 +1560,8 @@ const UNIT_NAMES: Record<number, string> = {
   // Nov/2026 VD swap: each leader keeps their id and takes over the next team
   7: 'Supervisoras VD Palmeira',      // Erick Café - Jonathan's old team (was 'Supervisoras Penedo')
   9: 'Supervisoras VD Penedo',        // Ana Clara - Erick's old team (was 'Salão de vendas Penedo')
-  // 10, 11, 18: Kemilly, Maria Taciane and Keliany have virtual units (handled separately)
+  // 10, 11, 18: Kemilly (São Sebastião + Teotônio), Maria Taciane (Coruripe) and Keliany
+  //   have virtual units (handled separately)
   12: 'Loja Penedo',                  // Mariane (came from Maria Taciane in Oct/2026)
   13: 'Financeiro/Administrativo',    // Michaell — Tomás here; the RH team in 'Gente e Cultura' (UNIT_OPTIONS_BY_LEADER)
   // 14: 'Gente e Cultura' - Rafaela dismissed in Nov/2026, the card belongs to Michaell (13) now
@@ -1579,7 +1580,7 @@ const LOGISTICA_PALMEIRA_EMPLOYEES = [
   'Samuel Monteiro da Silva',
 ].map(n => n.toLowerCase());
 
-// Maria Taciane's employees that came from Loja Teotonio Vilela (virtual unit)
+// Loja Teotonio Vilela (virtual unit): Maria Taciane's until Dec/2026, Kemilly's (10) since then
 const LOJA_TEOTONIO_VILELA_EMPLOYEES = [
   'camille kauane da silva nunes',
   'eliene da silva santos',
@@ -1655,8 +1656,9 @@ const VD_LEADER_MAPPING: Record<string, number> = {
  */
 export const UNIT_OPTIONS_BY_LEADER: Record<number, string[]> = {
   2: ['Logistica Penedo', 'Logistica Palmeira dos Indios'],
-  10: ['Loja Sao Sebastiao'],
-  11: ['Loja Coruripe', 'Loja Teotonio Vilela'],
+  // Dec/2026: Teotônio went from Maria Taciane (11) to Kemilly (10), who no longer covers Taciane
+  10: ['Loja Sao Sebastiao', 'Loja Teotonio Vilela'],
+  11: ['Loja Coruripe'],
   // Michaell: Tomás (no unit_name → Financeiro/Administrativo) and the RH team (unit_name 'Gente e Cultura')
   13: ['Financeiro/Administrativo', 'Gente e Cultura'],
   18: ['Loja Palmeira dos Indios', 'Loja Sustentável Palmeira'],
@@ -1711,10 +1713,10 @@ export function legacyUnitNameFor(emp: { name: string; leader_id: number | null 
     case 2:
       return LOGISTICA_PALMEIRA_EMPLOYEES.includes(name) ? 'Logistica Palmeira dos Indios' : 'Logistica Penedo';
     case 10:
-      return LOJA_SAO_SEBASTIAO_EMPLOYEES.includes(name) ? 'Loja Sao Sebastiao' : null;
-    case 11:
-      if (LOJA_CORURIPE_EMPLOYEES.includes(name)) return 'Loja Coruripe';
+      if (LOJA_SAO_SEBASTIAO_EMPLOYEES.includes(name)) return 'Loja Sao Sebastiao';
       return LOJA_TEOTONIO_VILELA_EMPLOYEES.includes(name) ? 'Loja Teotonio Vilela' : null;
+    case 11:
+      return LOJA_CORURIPE_EMPLOYEES.includes(name) ? 'Loja Coruripe' : null;
     case 18:
       if (LOJA_PALMEIRA_EMPLOYEES.includes(name)) return 'Loja Palmeira dos Indios';
       return LOJA_SUSTENTAVEL_PALMEIRA_EMPLOYEES.includes(name) ? 'Loja Sustentável Palmeira' : null;
@@ -2030,7 +2032,8 @@ export async function getUnitRecords(date: string): Promise<UnitData[]> {
     });
   }
 
-  // Kemilly's employees → Loja Sao Sebastiao (Palmeira dos Indios and Sustentável went to Keliany in Oct/2026)
+  // Kemilly's employees → Loja Sao Sebastiao and, since Dec/2026, Loja Teotonio Vilela
+  // (Palmeira dos Indios and Sustentável went to Keliany in Oct/2026)
   const kemillyLeader = leaderMap.get(10); // Kemilly ID
   const kemillyEmps = grouped.get(10) || [];
 
@@ -2101,8 +2104,29 @@ export async function getUnitRecords(date: string): Promise<UnitData[]> {
     });
   }
 
-  // Split Maria Taciane's employees into virtual units (Loja Coruripe, Loja Teotonio Vilela).
-  // Loja Penedo moved to Mariane (leader_id=12) in Oct/2026 and is a regular unit now.
+  // Loja Teotonio Vilela (Kemilly's since Dec/2026; came from Maria Taciane, before that Erick)
+  const lojaTeotoniEmps = kemillyEmps.filter(emp =>
+    LOJA_TEOTONIO_VILELA_EMPLOYEES.includes(emp.name.toLowerCase())
+  );
+  if (lojaTeotoniEmps.length > 0) {
+    const unitEmployees = lojaTeotoniEmps.map(toUnitEmployee);
+    unitEmployees.sort((a, b) => {
+      if (a.present !== b.present) return a.present ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    units.push({
+      leader_id: 10,
+      unit_name: 'Loja Teotonio Vilela',
+      leader_name: kemillyLeader?.name ?? 'Kemilly Rafaelly Souza Silva',
+      employees: unitEmployees,
+      present_count: unitEmployees.filter(e => e.present).length,
+      total_count: unitEmployees.length,
+    });
+  }
+
+  // Maria Taciane's employees → Loja Coruripe. Loja Penedo moved to Mariane (leader_id=12)
+  // in Oct/2026 and Loja Teotonio Vilela to Kemilly (leader_id=10) in Dec/2026.
   const mariaTacianeLeader = leaderMap.get(11); // Maria Taciane ID
   const mariaTacianeEmps = grouped.get(11) || [];
 
@@ -2120,27 +2144,6 @@ export async function getUnitRecords(date: string): Promise<UnitData[]> {
     units.push({
       leader_id: 11,
       unit_name: 'Loja Coruripe',
-      leader_name: mariaTacianeLeader?.name ?? 'Maria Taciane Pereira Barbosa',
-      employees: unitEmployees,
-      present_count: unitEmployees.filter(e => e.present).length,
-      total_count: unitEmployees.length,
-    });
-  }
-
-  // Loja Teotonio Vilela (employees that came from Erick's old team)
-  const lojaTeotoniEmps = mariaTacianeEmps.filter(emp =>
-    LOJA_TEOTONIO_VILELA_EMPLOYEES.includes(emp.name.toLowerCase())
-  );
-  if (lojaTeotoniEmps.length > 0) {
-    const unitEmployees = lojaTeotoniEmps.map(toUnitEmployee);
-    unitEmployees.sort((a, b) => {
-      if (a.present !== b.present) return a.present ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-
-    units.push({
-      leader_id: 11,
-      unit_name: 'Loja Teotonio Vilela',
       leader_name: mariaTacianeLeader?.name ?? 'Maria Taciane Pereira Barbosa',
       employees: unitEmployees,
       present_count: unitEmployees.filter(e => e.present).length,

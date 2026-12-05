@@ -161,12 +161,14 @@ describe('buildEmployeeTransfer', () => {
   });
 
   it('a gestor with several stores needs one of theirs (unless the person does not punch)', () => {
-    expect(buildEmployeeTransfer({ leader_id: 11 }, tctx())).toMatchObject({ ok: false, status: 400 });
-    expect(buildEmployeeTransfer({ leader_id: 11, unit_name: 'Loja Penedo' }, tctx())).toMatchObject({ ok: false, status: 400 });
-    const ok = buildEmployeeTransfer({ leader_id: 11, unit_name: 'Loja Teotonio Vilela', secondary_approver_id: 10 }, tctx());
-    expect(ok).toMatchObject({ ok: true, update: { leader_id: 11, unit_name: 'Loja Teotonio Vilela', secondary_approver_id: 10 }, card_after: 'Loja Teotonio Vilela' });
-    const noPunch = buildEmployeeTransfer({ leader_id: 11 }, tctx({ no_punch_required: true }));
-    expect(noPunch.ok && noPunch.update).toEqual({ leader_id: 11, unit_name: null });
+    // Kemilly (10): São Sebastião + Teotônio since Dec/2026
+    expect(buildEmployeeTransfer({ leader_id: 10 }, tctx())).toMatchObject({ ok: false, status: 400 });
+    expect(buildEmployeeTransfer({ leader_id: 10, unit_name: 'Loja Penedo' }, tctx())).toMatchObject({ ok: false, status: 400 });
+    expect(buildEmployeeTransfer({ leader_id: 11, unit_name: 'Loja Teotonio Vilela' }, tctx())).toMatchObject({ ok: false, status: 400 });
+    const ok = buildEmployeeTransfer({ leader_id: 10, unit_name: 'Loja Teotonio Vilela', secondary_approver_id: 12 }, tctx());
+    expect(ok).toMatchObject({ ok: true, update: { leader_id: 10, unit_name: 'Loja Teotonio Vilela', secondary_approver_id: 12 }, card_after: 'Loja Teotonio Vilela' });
+    const noPunch = buildEmployeeTransfer({ leader_id: 10 }, tctx({ no_punch_required: true }));
+    expect(noPunch.ok && noPunch.update).toEqual({ leader_id: 10, unit_name: null });
   });
 
   it('a stale store of the old gestor is cleared when moving to a gestor with a single card', () => {

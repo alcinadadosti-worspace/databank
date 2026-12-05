@@ -7,7 +7,7 @@ import {
 describe('legacy card routing (mirrors getUnitRecords)', () => {
   it('stores of gestores with several cards come from the name lists', () => {
     expect(legacyUnitNameFor({ name: 'Rayanne Maria dos Santos Moca', leader_id: 11 })).toBe('Loja Coruripe');
-    expect(legacyUnitNameFor({ name: 'Jayane da Silva Dias', leader_id: 11 })).toBe('Loja Teotonio Vilela');
+    expect(legacyUnitNameFor({ name: 'Jayane da Silva Dias', leader_id: 10 })).toBe('Loja Teotonio Vilela');
     expect(legacyUnitNameFor({ name: 'Bruna Soares Siqueira', leader_id: 18 })).toBe('Loja Palmeira dos Indios');
     expect(legacyUnitNameFor({ name: 'Eduarda Pereira Costa Silva', leader_id: 18 })).toBe('Loja Sustentável Palmeira');
     expect(legacyUnitNameFor({ name: 'Nayara Soares Kimura', leader_id: 10 })).toBe('Loja Sao Sebastiao');
@@ -15,6 +15,7 @@ describe('legacy card routing (mirrors getUnitRecords)', () => {
 
   it('someone of those gestores missing from the lists has no card', () => {
     expect(legacyUnitNameFor({ name: 'Nova Pessoa', leader_id: 11 })).toBeNull();
+    expect(legacyUnitNameFor({ name: 'Nova Pessoa', leader_id: 10 })).toBeNull();
     expect(legacyUnitNameFor({ name: 'Nova Pessoa', leader_id: 18 })).toBeNull();
   });
 
@@ -51,7 +52,7 @@ describe('legacy card routing (mirrors getUnitRecords)', () => {
   });
 
   it('a valid unit_name wins; an unknown one is ignored', () => {
-    expect(resolveUnitName({ name: 'Nova Pessoa', leader_id: 11, unit_name: 'Loja Teotonio Vilela' })).toBe('Loja Teotonio Vilela');
+    expect(resolveUnitName({ name: 'Nova Pessoa', leader_id: 10, unit_name: 'Loja Teotonio Vilela' })).toBe('Loja Teotonio Vilela');
     expect(resolveUnitName({ name: 'Rayanne Maria dos Santos Moca', leader_id: 11, unit_name: 'Loja Inexistente' })).toBe('Loja Coruripe');
   });
 });
@@ -76,9 +77,9 @@ describe('unit_name only counts while it belongs to the current gestor', () => {
 
 describe('cards the RH can choose', () => {
   it('gestores with several cards require the choice', () => {
-    expect(unitChoicesForLeader(11)).toEqual({ required: true, options: ['Loja Coruripe', 'Loja Teotonio Vilela'] });
+    expect(unitChoicesForLeader(10)).toEqual({ required: true, options: ['Loja Sao Sebastiao', 'Loja Teotonio Vilela'] });
     expect(unitChoicesForLeader(18).options).toEqual(['Loja Palmeira dos Indios', 'Loja Sustentável Palmeira']);
-    expect(unitChoicesForLeader(10)).toEqual({ required: true, options: ['Loja Sao Sebastiao'] });
+    expect(unitChoicesForLeader(11)).toEqual({ required: true, options: ['Loja Coruripe'] });
   });
 
   it('gestores with their own card need no choice', () => {
@@ -94,7 +95,17 @@ describe('cards the RH can choose', () => {
 
   it('ambiguous card names (two leaders) are not choosable', () => {
     expect(UNIT_CARD_LEADER.has('Financeiro/Administrativo')).toBe(false);
-    expect(UNIT_CARD_LEADER.get('Loja Teotonio Vilela')).toBe(11);
+    expect(UNIT_CARD_LEADER.get('Loja Teotonio Vilela')).toBe(10);
+  });
+});
+
+describe('Dec/2026: Loja Teotonio Vilela went from Maria Taciane (11) to Kemilly (10)', () => {
+  it('Teotônio people with leader 10 keep their unit_name; Taciane only has Coruripe', () => {
+    expect(explicitUnitNameFor({ leader_id: 10, unit_name: 'Loja Teotonio Vilela' })).toBe('Loja Teotonio Vilela');
+    expect(explicitUnitNameFor({ leader_id: 10, unit_name: 'Loja Sao Sebastiao' })).toBe('Loja Sao Sebastiao');
+    expect(explicitUnitNameFor({ leader_id: 11, unit_name: 'Loja Teotonio Vilela' })).toBeNull();
+    expect(explicitUnitNameFor({ leader_id: 11, unit_name: 'Loja Coruripe' })).toBe('Loja Coruripe');
+    expect(legacyUnitNameFor({ name: 'Jayane da Silva Dias', leader_id: 11 })).toBeNull();
   });
 });
 
