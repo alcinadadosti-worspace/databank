@@ -2,7 +2,7 @@
 //
 // Escala 5x2 = 2 folgas por semana (de segunda a domingo).
 // Contam nas 2: o domingo (e os dias que o cadastro já dá de folga), a folga marcada do
-// dia todo e a folga coletiva (25/12 e 02/01).
+// dia todo, a folga coletiva (02/01) e, na semana do Natal, a folga de 08/12 (WEEK_FOLGA_CREDITS).
 // Feriado em dia de trabalho NÃO gasta folga: é descanso a mais. Mas a folga que cai num
 // feriado é gasta: conta como 1 das 2 e não volta em outro dia.
 // Folga de compensação de horas (banco de horas) e folga parcial não entram nas 2.
@@ -133,15 +133,15 @@ export type ClickMode = 'folga' | 'compensation';
 export type DayKind =
   | 'not_admitted'      // antes da admissão
   | 'vacation'          // férias
-  | 'collective'        // folga coletiva (25/12, 02/01): conta como 1 das 2
+  | 'collective'        // folga coletiva (02/01): conta como 1 das 2
   | 'weekly_off'        // domingo, sábado sem trabalho, folga fixa do cadastro: conta
   | 'sunday_pref'       // a partir de jan/2027: domingo preferencial, conta se a pessoa não tiver 2 folgas em outros dias
   | 'sunday_work'       // a partir de jan/2027: domingo de trabalho (a pessoa tem 2 folgas em outros dias)
   | 'folga'             // folga do dia todo (salva ou nova): conta, menos a de compensação
   | 'partial'           // folga parcial (horas): não é dia de folga
   | 'holiday'           // feriado em dia de trabalho: descanso a mais, não gasta folga
-  | 'blocked'           // 28 a 31/12: todos trabalham
-  | 'compensation_only' // 26/12: só folga de compensação
+  | 'blocked'           // 26/12 e 28 a 31/12: todos trabalham
+  | 'compensation_only' // só folga de compensação (nenhum dia usa hoje)
   | 'work';             // dia de trabalho
 
 export interface PersonDay {
@@ -362,10 +362,11 @@ export class CalendarModel {
       };
     }
     if (rule === 'blocked') {
-      return { ...base, kind: 'blocked', label: 'Trabalha', detail: '28 a 31/12: todos trabalham, sem folga' };
+      // Texto do RH para o dia (26/12: a folga de 08/12 já contou; 28 a 31/12: sem folga)
+      return { ...base, kind: 'blocked', label: 'Trabalha', detail: this.note(date) ?? 'Todos trabalham: sem folga' };
     }
     if (rule === 'compensation_only') {
-      return { ...base, kind: 'compensation_only', label: '', sub: 'só comp.', detail: '26/12: só folga de compensação de horas' };
+      return { ...base, kind: 'compensation_only', label: '', sub: 'só comp.', detail: this.note(date) ?? 'Só folga de compensação de horas' };
     }
     // Feriado de uma cidade que não vale para a pessoa: explica por quê
     const other = this.municipalHolidays(date)[0];

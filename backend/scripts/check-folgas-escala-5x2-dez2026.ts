@@ -33,7 +33,7 @@ async function main() {
       f.type === 'integral' ? 'integral' : `parcial ${f.hours_off}h`,
       f.notes ? `"${f.notes}"` : '',
       f.created_by ? `por ${f.created_by}` : '',
-      conflict ? `<< cai em dia ${rule === 'blocked' ? 'sem folga (28–31/12)' : 'só de compensação (26/12)'}` : '',
+      conflict ? `<< cai em dia ${rule === 'blocked' ? 'em que todos trabalham (26/12, 28–31/12)' : 'só de compensação'}` : '',
     ].filter(Boolean).join(' | '));
   }
   console.log(`\n${conflicts} folga(s) em dia que a regra nova bloqueia — ficam como estão (nada é apagado)`);

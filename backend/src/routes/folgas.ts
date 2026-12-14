@@ -134,8 +134,8 @@ router.post('/range', async (req: Request, res: Response) => {
     const skipped: { date: string; reason: string }[] = [];
 
     for (const date of dates) {
-      // 5x2 rules for the end of Dec/2026 (no folga on 28–31/12; only compensation on 26/12;
-      // 25/12 and 02/01 are everyone's folga already)
+      // 5x2 rules for the end of Dec/2026 (no folga on 26/12 nor 28–31/12; 02/01 is
+      // everyone's folga already). 25/12 is a holiday, skipped below as a non-working day
       if (folgaBlockedReason(date, isCompensation)) {
         skipped.push({ date, reason: FOLGA_RULE_SKIP_REASON[FOLGA_DAY_RULES[date]] });
         continue;

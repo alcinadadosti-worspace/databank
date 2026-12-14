@@ -416,7 +416,7 @@ export default function ManagerFolgas() {
                         className="accent-[var(--accent)]"
                       />
                       Compensação de horas
-                      <span className="text-2xs text-text-muted">(em 26/12 só vale folga de compensação)</span>
+                      <span className="text-2xs text-text-muted">(banco de horas: não entra nas 2 folgas da semana)</span>
                     </label>
                     <div className="sm:col-span-2">
                       <label className="block text-xs text-text-muted mb-1">Observações (opcional)</label>
