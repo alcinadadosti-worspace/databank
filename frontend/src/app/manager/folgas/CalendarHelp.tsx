@@ -49,7 +49,7 @@ export function HolidayRuleBox() {
           <p className="text-sm font-semibold text-amber-400">Atenção: folga que cai no feriado é gasta</p>
           <p className="text-xs text-text-secondary">
             O feriado <strong className="text-text-primary">não desconta</strong> folga de ninguém: é descanso a mais.
-            Mas, se a folga da pessoa cair justamente no feriado, ela <strong className="text-text-primary">gastou essa folga</strong>.
+            Mas, se a folga recorrente do dia da pessoa cair justamente no feriado, ela <strong className="text-text-primary">gastou essa folga</strong>.
             Não dá para folgar no feriado e depois tirar as 2 folgas da semana.
           </p>
         </div>

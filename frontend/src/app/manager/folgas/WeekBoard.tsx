@@ -144,7 +144,7 @@ export default function WeekBoard({
               `${h.name} (${dayLabel(d)}${h.cities?.length ? `, só ${h.cities.join(' e ')}` : ''})`).join(', ')).join(' · ')}
           </p>
           <p className="text-xs text-text-secondary">
-            Feriado não gasta folga: quem trabalharia nesse dia descansa a mais. Mas, se a folga da pessoa cair no feriado,
+            Feriado não gasta folga: quem trabalharia nesse dia descansa a mais. Mas, se a folga recorrente do dia da pessoa cair no feriado,
             a folga é gasta: conta como 1 das 2 da semana e não volta em outro dia.
           </p>
           {holidayDates.some(d => model.rule(d) === 'collective') && (
