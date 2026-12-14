@@ -1,8 +1,41 @@
 import { Router, Request, Response } from 'express';
 import * as queries from '../models/queries';
 import { refreshStoredDaysSafe } from '../services/day-recalc';
+import { folgaBlockedReason, FOLGA_DAY_RULES, FOLGA_RULE_SKIP_REASON } from '../config/constants';
 
 const router = Router();
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * GET /api/folgas/calendar/:leaderId?from=YYYY-MM-DD&to=YYYY-MM-DD
+ * The gestor's calendar: holidays (national/state/company + the municipal ones of the
+ * team's cities), the 5x2 notes and folga rules, and the team's vacations.
+ */
+router.get('/calendar/:leaderId', async (req: Request, res: Response) => {
+  try {
+    const leaderId = parseInt(req.params.leaderId as string, 10);
+    if (isNaN(leaderId)) {
+      res.status(400).json({ error: 'Invalid leader ID' });
+      return;
+    }
+    const from = typeof req.query.from === 'string' ? req.query.from : '2026-12-01';
+    const to = typeof req.query.to === 'string' ? req.query.to : '2027-12-31';
+    if (!DATE_RE.test(from) || !DATE_RE.test(to) || from > to) {
+      res.status(400).json({ error: 'Invalid range. Use from/to as YYYY-MM-DD' });
+      return;
+    }
+    // Up to ~2 years: the calendar shows Dec/2026 plus the 12 months of 2027
+    if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 800) {
+      res.status(400).json({ error: 'Date range cannot exceed 800 days' });
+      return;
+    }
+    res.json(await queries.getFolgaCalendar(leaderId, from, to));
+  } catch (error) {
+    console.error('[folgas] Error building calendar:', error);
+    res.status(500).json({ error: 'Failed to build calendar' });
+  }
+});
 
 /** GET /api/folgas - All folgas (admin RH) */
 router.get('/', async (_req: Request, res: Response) => {
@@ -51,6 +84,7 @@ router.get('/employee/:employeeId', async (req: Request, res: Response) => {
 router.post('/range', async (req: Request, res: Response) => {
   try {
     const { employee_id, leader_id, start_date, end_date, type, hours_off, notes } = req.body;
+    const isCompensation = req.body.is_compensation === true;
 
     if (!employee_id || !leader_id || !start_date || !end_date || !type) {
       res.status(400).json({ error: 'employee_id, leader_id, start_date, end_date, and type are required' });
@@ -100,6 +134,13 @@ router.post('/range', async (req: Request, res: Response) => {
     const skipped: { date: string; reason: string }[] = [];
 
     for (const date of dates) {
+      // 5x2 rules for the end of Dec/2026 (no folga on 28–31/12; only compensation on 26/12;
+      // 25/12 and 02/01 are everyone's folga already)
+      if (folgaBlockedReason(date, isCompensation)) {
+        skipped.push({ date, reason: FOLGA_RULE_SKIP_REASON[FOLGA_DAY_RULES[date]] });
+        continue;
+      }
+
       // Skip Sundays and holidays
       const working = await queries.isWorkingDayAsync(date);
       if (!working) {
@@ -131,12 +172,12 @@ router.post('/range', async (req: Request, res: Response) => {
         continue;
       }
 
-      await queries.insertFolga(employee_id, leader_id, date, type, resolvedHoursOff, notes);
+      await queries.insertFolga(employee_id, leader_id, date, type, resolvedHoursOff, notes, undefined, isCompensation);
       created.push(date);
     }
 
     await queries.logAudit('FOLGA_RANGE_CREATED', 'employee', employee_id,
-      `${employee.name}: ${start_date} a ${end_date} — ${created.length} dias criados`);
+      `${employee.name}: ${start_date} a ${end_date} — ${created.length} dias criados${isCompensation ? ' (compensação de horas)' : ''}`);
     // Days already in the past keep showing Atraso/Sem registro unless re-evaluated
     if (created.length > 0) await refreshStoredDaysSafe(employee_id, created[0], created[created.length - 1]);
 
@@ -158,6 +199,7 @@ router.post('/range', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
   try {
     const { employee_id, leader_id, date, type, hours_off, notes } = req.body;
+    const isCompensation = req.body.is_compensation === true;
 
     if (!employee_id || !leader_id || !date || !type) {
       res.status(400).json({ error: 'employee_id, leader_id, date, and type are required' });
@@ -171,6 +213,12 @@ router.post('/', async (req: Request, res: Response) => {
 
     if (type !== 'integral' && type !== 'partial') {
       res.status(400).json({ error: 'type must be "integral" or "partial"' });
+      return;
+    }
+
+    const blocked = folgaBlockedReason(date, isCompensation);
+    if (blocked) {
+      res.status(400).json({ error: blocked });
       return;
     }
 
@@ -209,10 +257,10 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     const result = await queries.insertFolga(
-      employee_id, leader_id, date, type, resolvedHoursOff, notes
+      employee_id, leader_id, date, type, resolvedHoursOff, notes, undefined, isCompensation
     );
     await queries.logAudit('FOLGA_CREATED', 'folga', result.id,
-      `${employee.name}: ${date} — ${type === 'integral' ? 'Integral' : `Parcial (${resolvedHoursOff}h)`}`);
+      `${employee.name}: ${date} — ${type === 'integral' ? 'Integral' : `Parcial (${resolvedHoursOff}h)`}${isCompensation ? ' — compensação de horas' : ''}`);
     await refreshStoredDaysSafe(employee_id, date, date);
 
     res.status(201).json({ success: true, id: result.id, message: 'Folga registrada com sucesso' });
@@ -249,6 +297,18 @@ router.put('/:id', async (req: Request, res: Response) => {
       return;
     }
 
+    const before = await queries.getFolgaById(id);
+    // A page opened before the 5x2 deploy doesn't send the flag: keep the folga's own
+    const isCompensation = typeof req.body.is_compensation === 'boolean'
+      ? req.body.is_compensation
+      : before?.is_compensation === true;
+
+    const blocked = folgaBlockedReason(date, isCompensation);
+    if (blocked) {
+      res.status(400).json({ error: blocked });
+      return;
+    }
+
     const isSaturday = new Date(date + 'T12:00:00Z').getUTCDay() === 6;
     const maxHoursOff = isSaturday ? 4 : 8;
     const resolvedHoursOff = type === 'integral' ? maxHoursOff : (typeof hours_off === 'number' ? hours_off : 0);
@@ -260,15 +320,14 @@ router.put('/:id', async (req: Request, res: Response) => {
       return;
     }
 
-    const before = await queries.getFolgaById(id);
-    const updated = await queries.updateFolga(id, date, type, resolvedHoursOff, notes);
+    const updated = await queries.updateFolga(id, date, type, resolvedHoursOff, notes, isCompensation);
     if (!updated) {
       res.status(404).json({ error: 'Folga not found' });
       return;
     }
 
     await queries.logAudit('FOLGA_UPDATED', 'folga', id,
-      `${date} — ${type === 'integral' ? 'Integral' : `Parcial (${resolvedHoursOff}h)`}`);
+      `${date} — ${type === 'integral' ? 'Integral' : `Parcial (${resolvedHoursOff}h)`}${isCompensation ? ' — compensação de horas' : ''}`);
     if (before) {
       if (before.date !== date) await refreshStoredDaysSafe(before.employee_id, before.date, before.date);
       await refreshStoredDaysSafe(before.employee_id, date, date);

@@ -257,6 +257,30 @@ export async function getTransferOptions(employeeId: number) {
   return apiFetch<TransferOptions>(`/api/admin/employee/${employeeId}/transfer-options`, { authType: 'admin' });
 }
 
+// ─── Cidade de cada pessoa (feriados municipais) ──────────────
+
+export interface EmployeeCityRow {
+  id: number;
+  name: string;
+  unit_name: string | null;
+  leader_name: string | null;
+  options: string[];
+  city: string | null;
+}
+
+/** Pessoas de equipes com duas cidades (Supervisoras de base, Dados TI, Marketing) ou sem unidade */
+export async function getEmployeeCities() {
+  return apiFetch<{ people: EmployeeCityRow[] }>('/api/admin/employee-cities', { authType: 'admin' });
+}
+
+export async function setEmployeeCity(employeeId: number, city: string | null) {
+  return apiFetch<{ success: boolean; city: string | null }>(`/api/admin/employee/${employeeId}/city`, {
+    method: 'PUT',
+    body: JSON.stringify({ city }),
+    authType: 'admin',
+  });
+}
+
 export async function transferEmployee(employeeId: number, payload: TransferEmployeePayload) {
   return apiFetch<{ success: boolean; message: string }>(`/api/admin/employee/${employeeId}/transfer`, {
     method: 'POST',
@@ -896,9 +920,13 @@ export interface Holiday {
   name: string;
   type: 'national' | 'state' | 'municipal' | 'company';
   recurring: boolean;
-  employee_ids?: number[];
+  employee_ids?: number[]; // municipal, modelo antigo (lista de nomes)
+  cities?: string[];       // municipal desde dez/2026: vale para quem trabalha nessas cidades
   created_at: string;
 }
+
+/** Cidades das unidades (feriados municipais) — igual a CITIES no backend */
+export const CITIES = ['Penedo', 'Palmeira dos Índios', 'Coruripe', 'São Sebastião', 'Teotônio Vilela'] as const;
 
 export async function getHolidays() {
   return apiFetch<{ holidays: Holiday[] }>('/api/holidays');
@@ -918,6 +946,7 @@ export async function createHoliday(data: {
   type: Holiday['type'];
   recurring: boolean;
   employee_ids?: number[];
+  cities?: string[];
 }) {
   return apiFetch<{ success: boolean; id: number; message: string }>('/api/holidays', {
     method: 'POST',
@@ -931,6 +960,7 @@ export async function updateHoliday(id: number, data: {
   type: Holiday['type'];
   recurring: boolean;
   employee_ids?: number[];
+  cities?: string[];
 }) {
   return apiFetch<{ success: boolean; message: string }>(`/api/holidays/${id}`, {
     method: 'PUT',
@@ -1237,6 +1267,7 @@ export interface Folga {
   type: 'integral' | 'partial';
   hours_off: number;
   notes: string | null;
+  is_compensation?: boolean; // folga de compensação de horas
   created_at: string;
   created_by: string | null;
   employee_name?: string;
@@ -1258,6 +1289,7 @@ export async function createFolga(data: {
   type: 'integral' | 'partial';
   hours_off?: number;
   notes?: string;
+  is_compensation?: boolean;
 }) {
   return apiFetch<{ success: boolean; id: number; message: string }>('/api/folgas', {
     method: 'POST',
@@ -1270,6 +1302,7 @@ export async function updateFolga(id: number, data: {
   type: 'integral' | 'partial';
   hours_off?: number;
   notes?: string;
+  is_compensation?: boolean;
 }) {
   return apiFetch<{ success: boolean; message: string }>(`/api/folgas/${id}`, {
     method: 'PUT',
@@ -1291,9 +1324,45 @@ export async function createFolgaRange(data: {
   type: 'integral' | 'partial';
   hours_off?: number;
   notes?: string;
+  is_compensation?: boolean;
 }) {
   return apiFetch<{ success: boolean; created: number; skipped: number; skipped_dates: { date: string; reason: string }[]; message: string }>('/api/folgas/range', {
     method: 'POST',
     body: JSON.stringify(data),
   });
+}
+
+// ─── Calendário de folgas do gestor (escala 5x2) ──────────────
+
+export interface CalendarHoliday {
+  date: string;
+  name: string;
+  type: Holiday['type'];
+  /** Municipal: cidades da equipe que ele cobre */
+  cities?: string[];
+  /** Municipal no modelo antigo (lista de nomes): quem da equipe está na lista */
+  employee_ids?: number[];
+}
+
+/** blocked = todos trabalham · compensation_only = só compensação · collective = folga coletiva (conta como 1 das 2) */
+export type FolgaDayRule = 'compensation_only' | 'blocked' | 'collective';
+
+export interface FolgaCalendar {
+  from: string;
+  to: string;
+  cities: string[];
+  holidays: CalendarHoliday[];
+  notes: Record<string, string>;
+  rules: Record<string, FolgaDayRule>;
+  vacations: { employee_id: number; employee_name: string; start_date: string; end_date: string }[];
+  /** Equipe: cidade e dias da semana que o cadastro já dá de folga (0 = domingo) */
+  team: {
+    id: number; name: string; city: string | null; off_weekdays: number[]; admission_date: string | null;
+    /** false = a unidade abre no feriado municipal (Loja Sustentável) */
+    municipal_holidays: boolean;
+  }[];
+}
+
+export async function getFolgaCalendar(leaderId: number, from: string, to: string) {
+  return apiFetch<FolgaCalendar>(`/api/folgas/calendar/${leaderId}?from=${from}&to=${to}`);
 }

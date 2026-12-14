@@ -1,6 +1,6 @@
 import * as queries from '../models/queries';
 import { sendPunchReminder } from '../slack/bot';
-import { isSaturday, hasExtendedSaturday, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission } from '../config/constants';
+import { isSaturday, hasExtendedSaturday, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission, WORK_SCHEDULE } from '../config/constants';
 
 // Cache of employees on vacation for the current day
 let vacationEmployeesCache: Set<number> | null = null;
@@ -288,8 +288,9 @@ export async function sendSaturdayLateExitReminders(): Promise<void> {
 
 /**
  * Check and send lunch return reminders.
- * Runs every 5 minutes between 14:00-16:00.
- * Sends reminder 10 minutes before the employee should return (2 hours after lunch_out).
+ * Runs every 5 minutes between 13:00-16:55.
+ * Sends reminder 10 minutes before the employee should return
+ * (WORK_SCHEDULE.LUNCH_DURATION_MINUTES after lunch_out: 1h36 since 14/12/2026, 2h before).
  * Each employee receives only ONE lunch return reminder per day.
  */
 export async function checkLunchReturnReminders(): Promise<void> {
@@ -329,10 +330,10 @@ export async function checkLunchReturnReminders(): Promise<void> {
       const record = recordMap.get(emp.id);
       // Has gone to lunch but hasn't returned yet
       if (record && record.punch_2 && !record.punch_3) {
-        // Calculate when they should return (punch_2 + 2 hours)
+        // Calculate when they should return (punch_2 + lunch break of 1h36)
         const [hours, mins] = record.punch_2.split(':').map(Number);
         const lunchOutMinutes = hours * 60 + mins;
-        const shouldReturnMinutes = lunchOutMinutes + 120; // 2 hour lunch break
+        const shouldReturnMinutes = lunchOutMinutes + WORK_SCHEDULE.LUNCH_DURATION_MINUTES;
 
         // Send reminder 10 minutes before
         const reminderMinutes = shouldReturnMinutes - 10;

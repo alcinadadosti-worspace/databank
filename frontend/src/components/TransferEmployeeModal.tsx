@@ -19,7 +19,7 @@ const SATURDAY_SHORT: Record<ImportSaturday, string> = {
 };
 
 const JOURNEY_SHORT: Record<ImportJourney, string> = {
-  padrao: 'padrão (8h)',
+  padrao: 'padrão (8h24)',
   aprendiz: 'jovem aprendiz (4h)',
   loja_sustentavel: 'rodízio da Loja Sustentável',
   sem_almoco: 'sem almoço (8h corridas)',

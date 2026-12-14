@@ -9,6 +9,7 @@ import {
   buildPanelEmployee, computePendencias, computeCardDefaults,
   buildEmployeeTransfer, currentJourney, currentSaturday,
 } from '../services/employee-admin';
+import { CITIES, isCity } from '../config/constants';
 
 const router = Router();
 
@@ -307,6 +308,68 @@ router.get('/employees', async (_req: Request, res: Response) => {
   } catch (error) {
     console.error('[admin] Error fetching employees:', error);
     res.status(500).json({ error: 'Failed to fetch employees' });
+  }
+});
+
+// ─── Cidade de cada pessoa (feriados municipais) ───────────────
+
+/**
+ * GET /api/admin/employee-cities - People whose card has two cities (Supervisoras de
+ * base, Dados TI, Marketing) or no card at all, with the city the RH set; everyone else
+ * takes their card's city on their own. city null = no municipal holiday until set.
+ */
+router.get('/employee-cities', async (_req: Request, res: Response) => {
+  try {
+    const people = (await queries.getAllEmployees())
+      .map(e => ({ e, cardCities: queries.cityOptionsFor(e) }))
+      .filter(({ cardCities }) => cardCities.length !== 1)
+      .map(({ e, cardCities }) => ({ e, options: cardCities.length > 1 ? cardCities : CITIES }))
+      .map(({ e, options }) => ({
+        id: e.id,
+        name: e.name,
+        unit_name: queries.resolveUnitName(e),
+        leader_name: e.leader_name ?? null,
+        options,
+        city: queries.employeeCity(e),
+      }))
+      .sort((a, b) => (a.unit_name ?? '').localeCompare(b.unit_name ?? '') || a.name.localeCompare(b.name));
+    res.json({ people });
+  } catch (error) {
+    console.error('[admin] Error listing employee cities:', error);
+    res.status(500).json({ error: 'Failed to list employee cities' });
+  }
+});
+
+/** PUT /api/admin/employee/:id/city { city: one of CITIES | null } */
+router.put('/employee/:id/city', async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id as string, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: 'Invalid employee ID' });
+      return;
+    }
+    const employee = await queries.getEmployeeById(id);
+    if (!employee) {
+      res.status(404).json({ error: 'Colaborador não encontrado' });
+      return;
+    }
+    const city = req.body?.city ?? null;
+    if (city !== null && !isCity(city)) {
+      res.status(400).json({ error: `Cidade inválida. Use: ${CITIES.join(', ')}` });
+      return;
+    }
+    const options = queries.cityOptionsFor(employee);
+    if (city !== null && options.length > 0 && !options.includes(city)) {
+      res.status(400).json({ error: `${queries.resolveUnitName(employee)} fica em ${options.join(' ou ')}` });
+      return;
+    }
+    await queries.setEmployeeCity(id, city);
+    await queries.logAudit('EMPLOYEE_CITY_UPDATED', 'employee', id,
+      `${employee.name}: cidade ${employee.city ?? '(nenhuma)'} → ${city ?? '(nenhuma)'}`);
+    res.json({ success: true, city });
+  } catch (error) {
+    console.error('[admin] Error setting employee city:', error);
+    res.status(500).json({ error: 'Failed to set employee city' });
   }
 });
 

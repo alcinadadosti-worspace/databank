@@ -4,12 +4,12 @@ export const WORK_SCHEDULE = {
   ENTRY_TIME: '08:00',
   /** Lunch break start */
   LUNCH_START: '12:00',
-  /** Lunch break end */
-  LUNCH_END: '14:00',
+  /** Lunch break end (1h36 de almoço desde 14/12/2026; antes eram 2h, até 14:00) */
+  LUNCH_END: '13:36',
   /** Expected end time */
   EXIT_TIME: '18:00',
-  /** Lunch duration in minutes */
-  LUNCH_DURATION_MINUTES: 120,
+  /** Lunch duration in minutes: 1h36 desde 14/12/2026 (antes 120). Usado no lembrete de volta do almoço */
+  LUNCH_DURATION_MINUTES: 96,
   /** Expected daily work in minutes (8h) - Monday to Friday */
   EXPECTED_DAILY_MINUTES: 480,
   /** Expected Saturday work in minutes (4h) - 08:00 to 12:00 */
@@ -111,6 +111,160 @@ export function isWorkingDay(dateStr: string): boolean {
 
 // Dynamic holiday check functions will be called from queries.ts
 // which has access to the database
+
+/** Names of the static holidays above, for the gestor's calendar */
+export const FIXED_HOLIDAY_NAMES: Record<(typeof FIXED_HOLIDAYS)[number], string> = {
+  '01-01': 'Confraternização Universal',
+  '04-21': 'Tiradentes',
+  '05-01': 'Dia do Trabalhador',
+  '09-07': 'Independência do Brasil',
+  '10-12': 'Nossa Senhora Aparecida',
+  '11-02': 'Finados',
+  '11-15': 'Proclamação da República',
+  '12-25': 'Natal',
+};
+
+export const MOBILE_HOLIDAY_NAMES: Record<string, string> = {
+  '2025-03-03': 'Carnaval',
+  '2025-03-04': 'Carnaval',
+  '2025-04-18': 'Sexta-feira Santa',
+  '2025-06-19': 'Corpus Christi',
+  '2026-02-16': 'Carnaval',
+  '2026-02-17': 'Carnaval',
+  '2026-04-03': 'Sexta-feira Santa',
+  '2026-06-04': 'Corpus Christi',
+  '2027-02-08': 'Carnaval',
+  '2027-02-09': 'Carnaval',
+  '2027-03-26': 'Sexta-feira Santa',
+  '2027-05-27': 'Corpus Christi',
+};
+
+/** Name of the static holiday on this date (null = not in the static list) */
+export function staticHolidayName(dateStr: string): string | null {
+  if (MOBILE_HOLIDAY_NAMES[dateStr] && isHoliday(dateStr)) return MOBILE_HOLIDAY_NAMES[dateStr];
+  const monthDay = dateStr.slice(5) as (typeof FIXED_HOLIDAYS)[number];
+  return FIXED_HOLIDAYS.includes(monthDay) ? FIXED_HOLIDAY_NAMES[monthDay] : null;
+}
+
+// ─── Cidades (feriados municipais) ─────────────────────────────
+
+/**
+ * Cities of the company's units, all in Alagoas. Since Dec/2026 a municipal holiday
+ * covers whoever works in its cities (Holiday.cities), instead of a hand-made list.
+ */
+export const CITIES = ['Penedo', 'Palmeira dos Índios', 'Coruripe', 'São Sebastião', 'Teotônio Vilela'] as const;
+export type City = (typeof CITIES)[number];
+
+export function isCity(value: unknown): value is City {
+  return typeof value === 'string' && (CITIES as readonly string[]).includes(value);
+}
+
+/**
+ * City of each Unidades card (list given by the user on 2026-12-11). Cards with two
+ * cities: each person's city is in the registration (employee.city), which the RH
+ * sets in the Feriados page — without it they get no municipal holiday.
+ */
+export const UNIT_CITIES: Record<string, readonly City[]> = {
+  'Loja Coruripe': ['Coruripe'],
+  'Loja Palmeira dos Indios': ['Palmeira dos Índios'],
+  'Loja Penedo': ['Penedo'],
+  'Loja Sao Sebastiao': ['São Sebastião'],
+  'Loja Sustentável Palmeira': ['Palmeira dos Índios'],
+  'Loja Teotonio Vilela': ['Teotônio Vilela'],
+  'Salão de vendas Palmeira dos Indios': ['Palmeira dos Índios'],
+  'Salão de vendas Penedo': ['Penedo'],
+  'Supervisoras de base': ['Penedo', 'Palmeira dos Índios'],
+  'Supervisoras VD Palmeira': ['Palmeira dos Índios'],
+  'Supervisoras VD Penedo': ['Penedo'],
+  'Dados TI': ['Palmeira dos Índios', 'Penedo'],
+  'Financeiro/Administrativo': ['Penedo'],
+  'Gente e Cultura': ['Penedo'],
+  'Logistica Palmeira dos Indios': ['Palmeira dos Índios'],
+  'Logistica Penedo': ['Penedo'],
+  'Marketing': ['Penedo', 'Palmeira dos Índios'],
+};
+
+/**
+ * Units that open on their city's municipal holidays, so their people get no automatic
+ * day off: in 2026 the Loja Sustentável wasn't on the Palmeira lists and worked on
+ * 24/06 and 20/08. National/state/company holidays still apply to them.
+ */
+export const UNITS_OPEN_ON_MUNICIPAL_HOLIDAYS: ReadonlySet<string> = new Set(['Loja Sustentável Palmeira']);
+
+// ─── Escala 5x2 (desde 14/12/2026) ─────────────────────────────
+
+/** First day of the 5x2 schedule (5 working days + 2 days off a week) */
+export const ESCALA_5X2_START = '2026-12-14';
+
+/**
+ * Folga rules for the end of Dec/2026, agreed with the RH on 2026-12-11 and revised by the
+ * user on 2026-12-14:
+ * - week of 14–20/12: Sunday 20 off + 1 day the gestor chooses
+ * - week of 21–27/12: Christmas (25) is a holiday (rest on top, NOT a folga). The 2 folgas
+ *   are 08/12, which everyone already took off and counts as this week's folga (the
+ *   calendar credits it), + Sunday 27 — so on Saturday 26 everyone works
+ * - 28–31/12: everyone works, no folga at all
+ * - 01/01/2027 is a holiday (rest on top, not a folga); 02 and 03/01 are the 2 folgas of
+ *   that week (02/01 is also a company holiday in the panel, so nobody gets an absence alert)
+ * 5x2 = 2 folgas a week. A holiday on a working day does not use one up (it is rest
+ * on top); a folga that falls on a holiday is spent and does not move to another day.
+ * 'collective' = the folga of the whole team on that day: counts as 1 of the 2.
+ * Only the scheduling of folgas follows these rules; the "Sem registro" answer in
+ * Slack (classifying an absence afterwards) does not.
+ */
+export type FolgaDayRule = 'compensation_only' | 'blocked' | 'collective';
+
+export const FOLGA_DAY_RULES: Readonly<Record<string, FolgaDayRule>> = {
+  '2026-12-26': 'blocked',
+  '2026-12-28': 'blocked',
+  '2026-12-29': 'blocked',
+  '2026-12-30': 'blocked',
+  '2026-12-31': 'blocked',
+  '2027-01-02': 'collective',
+};
+
+/** Notes shown on the gestor's calendar */
+export const CALENDAR_NOTES: Readonly<Record<string, string>> = {
+  '2026-12-14': 'Início da escala 5x2',
+  '2026-12-20': 'Folga obrigatória (domingo)',
+  '2026-12-21': 'Semana do Natal: a folga de 08/12 conta como 1 das 2; a outra é o domingo 27',
+  '2026-12-25': 'Natal: feriado, descanso a mais (não é folga)',
+  '2026-12-26': 'Todos trabalham: a folga de 08/12 já contou como folga desta semana',
+  '2026-12-27': 'Folga obrigatória (domingo)',
+  '2026-12-28': 'Todos trabalham: sem folga',
+  '2026-12-29': 'Todos trabalham: sem folga',
+  '2026-12-30': 'Todos trabalham: sem folga',
+  '2026-12-31': 'Todos trabalham: sem folga',
+  '2027-01-01': 'Feriado: descanso a mais (não é folga)',
+  '2027-01-02': 'Folga coletiva: conta como 1 das 2 folgas',
+  '2027-01-03': 'Folga de todos (domingo)',
+  // From here on Sunday is the preferred folga, not a mandatory one (the calendar lets a person
+  // work on Sunday when the gestor gives them 2 folgas on other days)
+  '2027-01-04': 'A partir desta semana, o domingo é folga preferencial (não obrigatória)',
+};
+
+/** Why a range of folgas skipped a day that has a 5x2 rule */
+export const FOLGA_RULE_SKIP_REASON: Readonly<Record<FolgaDayRule, string>> = {
+  blocked: 'todos trabalham nesse dia (escala 5x2)',
+  compensation_only: 'só folga de compensação de horas',
+  collective: 'folga coletiva (todos já folgam)',
+};
+
+/** Why a folga can't be scheduled on this date (null = it can) */
+export function folgaBlockedReason(dateStr: string, isCompensation: boolean): string | null {
+  const rule = FOLGA_DAY_RULES[dateStr];
+  const day = dateStr.split('-').reverse().slice(0, 2).join('/');
+  if (rule === 'blocked') {
+    return `Em ${day} todos trabalham (escala 5x2): não dá para marcar folga nesse dia.`;
+  }
+  if (rule === 'compensation_only' && !isCompensation) {
+    return `Em ${day} só vale folga de compensação de horas: marque "Compensação de horas".`;
+  }
+  if (rule === 'collective') {
+    return `Em ${day} é folga coletiva (todos já folgam): não precisa marcar folga.`;
+  }
+  return null;
+}
 
 /**
  * Today's date (YYYY-MM-DD) in São Paulo. new Date().toISOString() is UTC, which
@@ -265,8 +419,23 @@ export function hasExtendedSaturday(subject: ScheduleSubject): boolean {
 }
 
 /**
+ * Almoço de 1h36 (antes 2h) a partir de 14/12/2026. A saída continua às 18:00, então o dia
+ * de semana padrão passa de 8h (480) para 8h24 (504). Dias anteriores seguem em 480.
+ * Não muda: sábado (sem almoço), aprendiz, Loja Sustentável, jornada "sem almoço" e quem tem
+ * horário próprio por dia (schedule_overrides) — esses mantêm a jornada do cadastro.
+ */
+export const LUNCH_1H36_START = '2026-12-14';
+export const EXPECTED_DAILY_MINUTES_LUNCH_1H36 = 504;
+
+/** Dia de semana padrão (com almoço): 8h até 13/12/2026, 8h24 a partir de 14/12/2026 */
+export function getStandardWeekdayMinutes(dateStr: string): number {
+  return dateStr >= LUNCH_1H36_START ? EXPECTED_DAILY_MINUTES_LUNCH_1H36 : WORK_SCHEDULE.EXPECTED_DAILY_MINUTES;
+}
+
+/**
  * Get expected work minutes for a given date
- * Returns 0 for non-working days, employee-specific minutes for Saturday, 480 for weekdays
+ * Returns 0 for non-working days, employee-specific minutes for Saturday, and for weekdays
+ * 480 (8h) until 13/12/2026 / 504 (8h24, almoço de 1h36) from 14/12/2026
  */
 export function getExpectedMinutes(
   dateStr: string,
@@ -285,12 +454,16 @@ export function getExpectedMinutes(
   }
 
   // Per-employee day-of-week override (e.g., 9h Mon-Thu, 8h Fri)
+  const hasOverrides = !!scheduleOverrides && Object.keys(scheduleOverrides).length > 0;
   if (scheduleOverrides) {
     const dow = String(new Date(dateStr + 'T12:00:00Z').getUTCDay());
     if (scheduleOverrides[dow] !== undefined) return scheduleOverrides[dow];
   }
 
-  return isApprentice ? apprenticeMinutes : WORK_SCHEDULE.EXPECTED_DAILY_MINUTES;
+  if (isApprentice) return apprenticeMinutes;
+  // Horário próprio ou sem almoço: o almoço de 1h36 não muda a jornada do cadastro
+  if (hasOverrides || isNoLunchEmployee(employee)) return WORK_SCHEDULE.EXPECTED_DAILY_MINUTES;
+  return getStandardWeekdayMinutes(dateStr);
 }
 
 /** The justification whose button opens the "send your medical certificate" modal */

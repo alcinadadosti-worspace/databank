@@ -1,7 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getHolidays, createHoliday, updateHoliday, deleteHoliday, getEmployees, type Holiday, type Employee } from '@/lib/api';
+import {
+  getHolidays, createHoliday, updateHoliday, deleteHoliday, getEmployees, getEmployeeCities, setEmployeeCity,
+  CITIES, type Holiday, type Employee, type EmployeeCityRow,
+} from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 
 const HOLIDAY_TYPES = [
@@ -13,6 +16,13 @@ const HOLIDAY_TYPES = [
 
 function getTypeLabel(type: Holiday['type']): string {
   return HOLIDAY_TYPES.find(t => t.value === type)?.label || type;
+}
+
+/** Para quem vale o feriado municipal: cidades, ou a lista antiga de nomes */
+function municipalScope(holiday: Holiday): string {
+  if (holiday.cities?.length) return holiday.cities.join(', ');
+  const n = holiday.employee_ids?.length ?? 0;
+  return n > 0 ? `${n} colaborador${n !== 1 ? 'es' : ''} · lista antiga` : 'todos';
 }
 
 function getTypeColor(type: Holiday['type']): string {
@@ -41,6 +51,7 @@ export default function AdminHolidays() {
     type: 'company' as Holiday['type'],
     recurring: false,
     employee_ids: [] as number[],
+    cities: [] as string[],
   });
 
   // Filter state
@@ -74,6 +85,7 @@ export default function AdminHolidays() {
       type: 'company',
       recurring: false,
       employee_ids: [],
+      cities: [],
     });
     setEditingId(null);
     setShowForm(false);
@@ -86,11 +98,20 @@ export default function AdminHolidays() {
       name: holiday.name,
       type: holiday.type,
       recurring: holiday.recurring,
-      employee_ids: holiday.employee_ids ?? [],
+      // Com cidades, a lista antiga não vale mais
+      employee_ids: holiday.cities?.length ? [] : holiday.employee_ids ?? [],
+      cities: holiday.cities ?? [],
     });
     setEditingId(holiday.id);
     setShowForm(true);
     setError('');
+  }
+
+  function toggleCity(city: string) {
+    setFormData(prev => ({
+      ...prev,
+      cities: prev.cities.includes(city) ? prev.cities.filter(c => c !== city) : [...prev.cities, city],
+    }));
   }
 
   function toggleEmployeeId(id: number) {
@@ -104,14 +125,28 @@ export default function AdminHolidays() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setError('');
+    const municipal = formData.type === 'municipal';
+    if (municipal && formData.cities.length === 0 && formData.employee_ids.length === 0) {
+      setError('Feriado municipal: escolha ao menos uma cidade');
+      return;
+    }
+    // Cidades no lugar da lista de nomes; a lista antiga só segue se nenhuma cidade for marcada
+    const payload = {
+      date: formData.date,
+      name: formData.name,
+      type: formData.type,
+      recurring: formData.recurring,
+      cities: municipal && formData.cities.length > 0 ? formData.cities : undefined,
+      employee_ids: municipal && formData.cities.length === 0 ? formData.employee_ids : undefined,
+    };
+    setSaving(true);
 
     try {
       if (editingId) {
-        await updateHoliday(editingId, formData);
+        await updateHoliday(editingId, payload);
       } else {
-        await createHoliday(formData);
+        await createHoliday(payload);
       }
       await loadHolidays();
       resetForm();
@@ -225,7 +260,7 @@ export default function AdminHolidays() {
                 </label>
                 <select
                   value={formData.type}
-                  onChange={(e) => setFormData(prev => ({ ...prev, type: e.target.value as Holiday['type'], employee_ids: [] }))}
+                  onChange={(e) => setFormData(prev => ({ ...prev, type: e.target.value as Holiday['type'], employee_ids: [], cities: [] }))}
                   className="input w-full"
                 >
                   {HOLIDAY_TYPES.map(type => (
@@ -235,33 +270,52 @@ export default function AdminHolidays() {
               </div>
 
               {formData.type === 'municipal' && (
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">
-                    Colaboradores em folga
-                  </label>
-                  <p className="text-xs text-text-muted mb-2">
-                    Selecione quem tera folga neste feriado municipal. Quem nao for selecionado trabalha normalmente.
-                  </p>
-                  <div className="border border-border rounded-md max-h-48 overflow-y-auto divide-y divide-border-subtle">
-                    {employees.map(emp => (
-                      <label
-                        key={emp.id}
-                        className="flex items-center gap-3 px-3 py-2 hover:bg-bg-hover cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={formData.employee_ids.includes(emp.id)}
-                          onChange={() => toggleEmployeeId(emp.id)}
-                          className="w-4 h-4 rounded border-border text-accent-primary focus:ring-accent-primary"
-                        />
-                        <span className="text-sm text-text-primary">{emp.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                  {formData.employee_ids.length > 0 && (
-                    <p className="text-xs text-text-muted mt-1">
-                      {formData.employee_ids.length} colaborador{formData.employee_ids.length !== 1 ? 'es' : ''} selecionado{formData.employee_ids.length !== 1 ? 's' : ''}
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-sm font-medium text-text-secondary mb-1">
+                      Cidades
+                    </label>
+                    <p className="text-xs text-text-muted mb-2">
+                      Vale para todos que trabalham nessas cidades, inclusive quem for admitido depois. Quem trabalha em outra cidade trabalha normalmente.
                     </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      {CITIES.map(city => (
+                        <label key={city} className="flex items-center gap-2 px-3 py-2 rounded border border-border hover:bg-bg-hover cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={formData.cities.includes(city)}
+                            onChange={() => toggleCity(city)}
+                            className="w-4 h-4 rounded border-border accent-[var(--accent)]"
+                          />
+                          <span className="text-sm text-text-primary">{city}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Feriado antigo, ainda com lista de nomes */}
+                  {formData.employee_ids.length > 0 && formData.cities.length === 0 && (
+                    <details className="rounded border border-yellow-500/30 bg-yellow-500/5 px-3 py-2">
+                      <summary className="text-xs text-yellow-400 cursor-pointer">
+                        Ainda usa a lista antiga de {formData.employee_ids.length} colaborador{formData.employee_ids.length !== 1 ? 'es' : ''}. Marque as cidades acima para trocar pela regra da cidade.
+                      </summary>
+                      <div className="border border-border rounded-md max-h-48 overflow-y-auto divide-y divide-border-subtle mt-2">
+                        {employees.map(emp => (
+                          <label
+                            key={emp.id}
+                            className="flex items-center gap-3 px-3 py-2 hover:bg-bg-hover cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={formData.employee_ids.includes(emp.id)}
+                              onChange={() => toggleEmployeeId(emp.id)}
+                              className="w-4 h-4 rounded border-border text-accent-primary focus:ring-accent-primary"
+                            />
+                            <span className="text-sm text-text-primary">{emp.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </details>
                   )}
                 </div>
               )}
@@ -329,9 +383,7 @@ export default function AdminHolidays() {
                 <p className="text-xs font-mono text-text-secondary">{formatDate(holiday.displayDate)}</p>
                 <div className="flex items-center gap-3 text-xs text-text-muted">
                   {holiday.recurring && <span className="text-green-400">Recorrente</span>}
-                  {holiday.type === 'municipal' && holiday.employee_ids && holiday.employee_ids.length > 0 && (
-                    <span>{holiday.employee_ids.length} colaborador{holiday.employee_ids.length !== 1 ? 'es' : ''}</span>
-                  )}
+                  {holiday.type === 'municipal' && <span>{municipalScope(holiday)}</span>}
                 </div>
                 <div className="flex items-center gap-3 pt-1">
                   <button onClick={() => handleEdit(holiday)} className="text-text-muted hover:text-accent-primary transition-colors p-1" title="Editar">
@@ -376,10 +428,8 @@ export default function AdminHolidays() {
                       <span className={`text-xs px-2 py-1 rounded ${getTypeColor(holiday.type)}`}>
                         {getTypeLabel(holiday.type)}
                       </span>
-                      {holiday.type === 'municipal' && holiday.employee_ids && holiday.employee_ids.length > 0 && (
-                        <span className="ml-2 text-xs text-text-muted">
-                          ({holiday.employee_ids.length} colaborador{holiday.employee_ids.length !== 1 ? 'es' : ''})
-                        </span>
+                      {holiday.type === 'municipal' && (
+                        <span className="ml-2 text-xs text-text-muted">({municipalScope(holiday)})</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-sm text-text-secondary">
@@ -435,6 +485,86 @@ export default function AdminHolidays() {
               </span>
             </div>
           </div>
+        </div>
+      )}
+
+      <EmployeeCitiesSection />
+    </div>
+  );
+}
+
+/**
+ * Cidade de quem está em equipe com duas cidades (Supervisoras de base, Dados TI, Marketing)
+ * ou sem unidade. Os demais herdam a cidade da unidade sozinhos.
+ */
+function EmployeeCitiesSection() {
+  const [people, setPeople] = useState<EmployeeCityRow[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
+
+  useEffect(() => {
+    getEmployeeCities()
+      .then(data => setPeople(data.people))
+      .catch(err => setLoadError(err instanceof Error ? err.message : 'Erro ao carregar'));
+  }, []);
+
+  async function handleChange(row: EmployeeCityRow, value: string) {
+    const city = value || null;
+    setSavingId(row.id);
+    setRowError(null);
+    try {
+      await setEmployeeCity(row.id, city);
+      setPeople(prev => prev?.map(p => (p.id === row.id ? { ...p, city } : p)) ?? prev);
+    } catch (err) {
+      setRowError({ id: row.id, message: err instanceof Error ? err.message : 'Erro ao salvar' });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  const missing = people?.filter(p => !p.city).length ?? 0;
+
+  return (
+    <div className="card space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold text-text-primary">Cidade para os feriados municipais</h3>
+        <p className="text-xs text-text-tertiary mt-1">
+          Supervisoras de base, Dados TI e Marketing atendem Penedo e Palmeira dos Índios, e algumas pessoas estão sem unidade. Escolha a cidade de cada uma para os feriados municipais. Os demais colaboradores seguem a cidade da unidade, sem precisar de nada (a Loja Sustentável abre nos feriados municipais).
+        </p>
+        {missing > 0 && (
+          <p className="text-xs text-yellow-400 mt-1">
+            {missing} pessoa{missing !== 1 ? 's' : ''} sem cidade: não recebe{missing !== 1 ? 'm' : ''} feriado municipal por cidade até a escolha.
+          </p>
+        )}
+      </div>
+      {loadError ? (
+        <p className="text-sm text-red-400">{loadError}</p>
+      ) : !people ? (
+        <p className="text-sm text-text-tertiary">Carregando...</p>
+      ) : people.length === 0 ? (
+        <p className="text-sm text-text-tertiary">Ninguém precisa de cidade definida.</p>
+      ) : (
+        <div className="divide-y divide-border-subtle border border-border rounded">
+          {people.map(row => (
+            <div key={row.id} className="flex flex-col sm:flex-row sm:items-center gap-2 px-3 py-2">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-text-primary truncate">{row.name}</p>
+                <p className="text-2xs text-text-muted">{row.unit_name}{row.leader_name ? ` · ${row.leader_name}` : ''}</p>
+                {rowError?.id === row.id && <p className="text-2xs text-red-400">{rowError.message}</p>}
+              </div>
+              <select
+                value={row.city ?? ''}
+                onChange={e => handleChange(row, e.target.value)}
+                disabled={savingId === row.id}
+                className={`input text-sm sm:w-56 ${row.city ? '' : 'border-yellow-500/50'}`}
+                aria-label={`Cidade de ${row.name}`}
+              >
+                <option value="">Sem cidade</option>
+                {row.options.map(city => <option key={city} value={city}>{city}</option>)}
+              </select>
+            </div>
+          ))}
         </div>
       )}
     </div>

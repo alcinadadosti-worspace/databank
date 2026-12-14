@@ -40,7 +40,8 @@ function timeToMinutes(time: string): number {
  *   Morning = punch2 - punch1
  *   Afternoon = punch4 - punch3
  *   Total = Morning + Afternoon
- *   Expected = 480 min (8h)
+ *   Expected = 480 min (8h) until 13/12/2026; 504 min (8h24, almoço de 1h36) from 14/12/2026
+ *   (getExpectedMinutes / getStandardWeekdayMinutes)
  *
  * Saturdays:
  *   Requires 2 punches (punch1 and punch2)

@@ -5,8 +5,12 @@
  */
 
 import * as queries from '../models/queries';
+import { isHoliday as isStaticHoliday } from '../config/constants';
 
-interface NagerHoliday {
+/** Every unit of the company is in Alagoas: other states' holidays don't apply */
+const OWN_STATE = 'BR-AL';
+
+export interface NagerHoliday {
   date: string;          // YYYY-MM-DD
   localName: string;     // Name in local language (Portuguese)
   name: string;          // Name in English
@@ -61,12 +65,27 @@ function mapHolidayType(holiday: NagerHoliday): 'national' | 'state' | 'municipa
   return 'national';
 }
 
+export type SyncSkipReason = 'not_public' | 'other_state' | 'sunday' | 'static_list' | 'already_registered';
+
 /**
- * Check if a holiday already exists in the database
+ * Why a holiday from the API must not be created (null = create it).
+ * - holidays of other states (e.g. BR-SP's July 9) would become a day off for everyone;
+ * - a Sunday is already off for the Mon–Sat teams, and the Loja Sustentável (which
+ *   works Sundays) only stops for a holiday the RH registers (e.g. Easter);
+ * - the static list (constants) and the panel already have most national holidays,
+ *   under other names ("Tiradentes" × "Dia de Tiradentes"): compared by date, and by
+ *   month/day for the recurring ones. A city's municipal holiday doesn't count, since
+ *   it covers only some people.
  */
-async function holidayExists(date: string, name: string): Promise<boolean> {
-  const holidays = await queries.getAllHolidays();
-  return holidays.some(h => h.date === date || (h.name === name && h.date.slice(5) === date.slice(5)));
+export function syncSkipReason(holiday: NagerHoliday, existing: queries.Holiday[]): SyncSkipReason | null {
+  if (!holiday.types.includes('Public')) return 'not_public';
+  if (!holiday.global && !(holiday.counties ?? []).includes(OWN_STATE)) return 'other_state';
+  if (new Date(holiday.date + 'T12:00:00Z').getUTCDay() === 0) return 'sunday';
+  if (isStaticHoliday(holiday.date)) return 'static_list';
+  const monthDay = holiday.date.slice(5);
+  const registered = existing.some(h => !queries.isPartialHoliday(h)
+    && (h.date === holiday.date || (h.recurring && h.date.slice(5) === monthDay)));
+  return registered ? 'already_registered' : null;
 }
 
 /**
@@ -84,31 +103,31 @@ export async function syncHolidaysForYear(year: number): Promise<SyncResult> {
   try {
     const holidays = await fetchBrazilianHolidays(year);
     result.fetched = holidays.length;
+    // Read once; what this run creates goes in too, so the API's duplicates stop here
+    const existing = [...await queries.getAllHolidays()];
 
     for (const holiday of holidays) {
       try {
-        // Skip non-public holidays (like optional/observance)
-        if (!holiday.types.includes('Public')) {
-          result.skipped++;
-          continue;
-        }
-
-        // Check if already exists
-        const exists = await holidayExists(holiday.date, holiday.localName);
-        if (exists) {
-          console.log(`[holiday-sync] Skipping existing: ${holiday.localName} (${holiday.date})`);
+        const skip = syncSkipReason(holiday, existing);
+        if (skip) {
+          console.log(`[holiday-sync] Skipping (${skip}): ${holiday.localName} (${holiday.date})`);
           result.skipped++;
           continue;
         }
 
         // Insert new holiday
         const holidayType = mapHolidayType(holiday);
-        await queries.insertHoliday(
+        const recurring = holiday.fixed; // recurring if fixed date
+        const { id } = await queries.insertHoliday(
           holiday.date,
           holiday.localName,
           holidayType,
-          holiday.fixed // recurring if fixed date
+          recurring
         );
+        existing.push({
+          id, date: holiday.date, name: holiday.localName, type: holidayType, recurring,
+          created_at: new Date().toISOString(),
+        });
 
         console.log(`[holiday-sync] Created: ${holiday.localName} (${holiday.date}) [${holidayType}]`);
         result.created++;

@@ -16,8 +16,9 @@ import {
 import { formatDate, todayISO, daysAgo } from '@/lib/utils';
 import DateRangePicker from '@/components/DateRangePicker';
 import { useManagerAuth } from '../ManagerAuthContext';
+import FolgaCalendar from './FolgaCalendar';
 
-type SubTab = 'folgas' | 'ferias';
+type SubTab = 'calendario' | 'folgas' | 'ferias';
 
 function getScheduleStatus(date: string): { bg: string; text: string; label: string } {
   const today = new Date().toISOString().split('T')[0];
@@ -33,7 +34,7 @@ function getScheduleStatus(date: string): { bg: string; text: string; label: str
 
 export default function ManagerFolgas() {
   const { manager } = useManagerAuth();
-  const [activeTab, setActiveTab] = useState<SubTab>('folgas');
+  const [activeTab, setActiveTab] = useState<SubTab>('calendario');
 
   // Folgas state
   const [folgas, setFolgas] = useState<Folga[]>([]);
@@ -54,6 +55,7 @@ export default function ManagerFolgas() {
     type: 'integral' as 'integral' | 'partial',
     hours_off: 1,
     notes: '',
+    is_compensation: false,
   });
   const [search, setSearch] = useState('');
   // Filtro de data das folgas — abre nos últimos 7 dias
@@ -89,7 +91,7 @@ export default function ManagerFolgas() {
   useEffect(() => { loadData(); }, [manager]);
 
   function resetForm() {
-    setForm({ employee_id: 0, date: '', start_date: '', end_date: '', type: 'integral', hours_off: 1, notes: '' });
+    setForm({ employee_id: 0, date: '', start_date: '', end_date: '', type: 'integral', hours_off: 1, notes: '', is_compensation: false });
     setEditingId(null);
     setRangeMode(false);
     setRangeResult(null);
@@ -106,6 +108,7 @@ export default function ManagerFolgas() {
       type: folga.type,
       hours_off: folga.hours_off,
       notes: folga.notes || '',
+      is_compensation: folga.is_compensation === true,
     });
     setEditingId(folga.id);
     setShowForm(true);
@@ -129,6 +132,7 @@ export default function ManagerFolgas() {
           type: form.type,
           hours_off: form.type === 'integral' ? undefined : form.hours_off,
           notes: form.notes || undefined,
+          is_compensation: form.is_compensation,
         });
         await loadData();
         resetForm();
@@ -141,6 +145,7 @@ export default function ManagerFolgas() {
           type: form.type,
           hours_off: form.type === 'integral' ? undefined : form.hours_off,
           notes: form.notes || undefined,
+          is_compensation: form.is_compensation,
         });
         await loadData();
         setRangeResult({ created: result.created, skipped_dates: result.skipped_dates });
@@ -152,6 +157,7 @@ export default function ManagerFolgas() {
           type: form.type,
           hours_off: form.type === 'integral' ? undefined : form.hours_off,
           notes: form.notes || undefined,
+          is_compensation: form.is_compensation,
         });
         await loadData();
         resetForm();
@@ -206,6 +212,16 @@ export default function ManagerFolgas() {
       {/* Sub-tabs */}
       <div className="flex border-b border-border">
         <button
+          onClick={() => { setActiveTab('calendario'); setError(''); }}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors -mb-px ${
+            activeTab === 'calendario'
+              ? 'border-accent-primary text-accent-primary'
+              : 'border-transparent text-text-muted hover:text-text-primary'
+          }`}
+        >
+          Calendário
+        </button>
+        <button
           onClick={() => { setActiveTab('folgas'); setError(''); }}
           className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors -mb-px ${
             activeTab === 'folgas'
@@ -231,6 +247,11 @@ export default function ManagerFolgas() {
         <div className="bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-2 rounded text-sm">
           {error}
         </div>
+      )}
+
+      {/* ── ABA CALENDÁRIO (escala 5x2, feriados de 2027) ── */}
+      {activeTab === 'calendario' && (
+        <FolgaCalendar managerId={manager.id} folgas={folgas} onFolgasChanged={loadData} />
       )}
 
       {/* ── ABA FOLGAS ── */}
@@ -387,6 +408,16 @@ export default function ManagerFolgas() {
                         <p className="text-2xs text-text-muted mt-1">Horas descontadas da jornada (1–7h)</p>
                       </div>
                     )}
+                    <label className="sm:col-span-2 flex items-center gap-2 text-sm text-text-secondary">
+                      <input
+                        type="checkbox"
+                        checked={form.is_compensation}
+                        onChange={(e) => setForm(prev => ({ ...prev, is_compensation: e.target.checked }))}
+                        className="accent-[var(--accent)]"
+                      />
+                      Compensação de horas
+                      <span className="text-2xs text-text-muted">(em 26/12 só vale folga de compensação)</span>
+                    </label>
                     <div className="sm:col-span-2">
                       <label className="block text-xs text-text-muted mb-1">Observações (opcional)</label>
                       <input
@@ -437,11 +468,16 @@ export default function ManagerFolgas() {
                       <td className="px-4 py-3 text-sm text-text-primary font-medium">{folga.employee_name}</td>
                       <td className="px-4 py-3 text-sm text-text-secondary">{formatDate(folga.date)}</td>
                       <td className="px-4 py-3">
-                        {folga.type === 'integral' ? (
-                          <span className="text-xs px-2 py-1 rounded bg-blue-500/20 text-blue-400">Integral</span>
-                        ) : (
-                          <span className="text-xs px-2 py-1 rounded bg-orange-500/20 text-orange-400">{folga.hours_off}h parcial</span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {folga.type === 'integral' ? (
+                            <span className="text-xs px-2 py-1 rounded bg-blue-500/20 text-blue-400">Integral</span>
+                          ) : (
+                            <span className="text-xs px-2 py-1 rounded bg-orange-500/20 text-orange-400">{folga.hours_off}h parcial</span>
+                          )}
+                          {folga.is_compensation && (
+                            <span className="text-xs px-2 py-1 rounded bg-yellow-500/20 text-yellow-400">Compensação</span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-sm text-text-muted">{folga.notes || '—'}</td>
                       <td className="px-4 py-3">

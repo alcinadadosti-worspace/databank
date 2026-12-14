@@ -231,6 +231,12 @@ export async function setNoPunchRequired(employeeId: number, noPunchRequired: bo
   invalidateCaches();
 }
 
+/** City for the municipal holidays (cards with two cities); null clears it */
+export async function setEmployeeCity(employeeId: number, city: City | null) {
+  await getDb().collection(COLLECTIONS.EMPLOYEES).doc(String(employeeId)).update({ city });
+  invalidateCaches();
+}
+
 export async function setWorksSaturday(employeeId: number, worksSaturday: boolean) {
   await getDb().collection(COLLECTIONS.EMPLOYEES).doc(String(employeeId)).update({
     works_saturday: worksSaturday,
@@ -1746,6 +1752,30 @@ export function resolveUnitName(emp: { name: string; leader_id: number | null; u
   return explicitUnitNameFor(emp) ?? legacyUnitNameFor(emp);
 }
 
+/** Cities of the person's card (UNIT_CITIES): one, two (the RH picks theirs) or none (no card) */
+export function cityOptionsFor(emp: { name: string; leader_id: number | null; unit_name?: string | null }): readonly City[] {
+  const unit = resolveUnitName(emp);
+  return unit ? UNIT_CITIES[unit] ?? [] : [];
+}
+
+/**
+ * City where the person works, for the municipal holidays: the registration's
+ * `city` (cards with two cities — only while it is one of the card's cities, so a
+ * transfer doesn't carry the old city along) or the card's only city.
+ * null = no municipal holiday for them.
+ */
+export function employeeCity(emp: { name: string; leader_id: number | null; unit_name?: string | null; city?: string | null }): City | null {
+  const options = cityOptionsFor(emp);
+  if (isCity(emp.city) && (options.length === 0 || options.includes(emp.city))) return emp.city;
+  return options.length === 1 ? options[0] : null;
+}
+
+/** Whether their city's municipal holidays are a day off for the person (the Loja Sustentável opens) */
+export function getsMunicipalHolidays(emp: { name: string; leader_id: number | null; unit_name?: string | null }): boolean {
+  const unit = resolveUnitName(emp);
+  return !unit || !UNITS_OPEN_ON_MUNICIPAL_HOLIDAYS.has(unit);
+}
+
 // Custom sort order: Loja first, then VD/Salão, then others alphabetically
 const UNIT_SORT_ORDER: Record<string, number> = {
   'Loja Coruripe': 1,
@@ -2306,6 +2336,9 @@ export interface Employee {
   saturday_minutes?: number | null;    // 240 = Saturday until 12:00, 360 = until 14:00
   schedule_type?: ScheduleType | null; // 'padrao' | 'loja_sustentavel' | 'sem_almoco'
   admission_date?: string | null;      // YYYY-MM-DD from Sólides; earlier days aren't working days
+  // City for the municipal holidays, set by the RH only for cards with two cities
+  // (UNIT_CITIES); everyone else takes their card's city (employeeCity)
+  city?: string | null;
   created_via?: string;                // 'painel_rh' when imported through the panel
   created_at: string;
 }
@@ -2393,8 +2426,15 @@ export interface Holiday {
   name: string;
   type: 'national' | 'state' | 'municipal' | 'company'; // tipo do feriado
   recurring: boolean; // se repete todo ano (ignora o ano na comparação)
-  employee_ids?: number[]; // apenas para tipo 'municipal': IDs dos colaboradores que tiram folga
+  employee_ids?: number[]; // apenas 'municipal', modelo antigo: IDs dos colaboradores que tiram folga
+  // apenas 'municipal' (desde dez/2026): vale para quem trabalha nessas cidades (employeeCity)
+  cities?: string[];
   created_at: string;
+}
+
+/** A municipal holiday with a list or cities covers only some people; without either, everyone (legacy) */
+export function isPartialHoliday(h: Holiday): boolean {
+  return h.type === 'municipal' && ((h.employee_ids?.length ?? 0) > 0 || (h.cities?.length ?? 0) > 0);
 }
 
 let holidaysCache: Holiday[] | null = null;
@@ -2416,7 +2456,8 @@ export async function insertHoliday(
   name: string,
   type: Holiday['type'],
   recurring: boolean,
-  employee_ids?: number[]
+  employee_ids?: number[],
+  cities?: string[]
 ): Promise<{ id: number }> {
   const id = await getNextId(COLLECTIONS.HOLIDAYS);
   const data: Holiday = {
@@ -2427,7 +2468,10 @@ export async function insertHoliday(
     recurring,
     created_at: new Date().toISOString(),
   };
-  if (type === 'municipal' && employee_ids && employee_ids.length > 0) {
+  // Cities win over the old name list: whoever joins a store later is covered too
+  if (type === 'municipal' && cities && cities.length > 0) {
+    data.cities = cities;
+  } else if (type === 'municipal' && employee_ids && employee_ids.length > 0) {
     data.employee_ids = employee_ids;
   }
   await getDb().collection(COLLECTIONS.HOLIDAYS).doc(String(id)).set(data);
@@ -2442,18 +2486,25 @@ export async function updateHoliday(
   name: string,
   type: Holiday['type'],
   recurring: boolean,
-  employee_ids?: number[]
+  employee_ids?: number[],
+  cities?: string[]
 ): Promise<boolean> {
   const snap = await getDb().collection(COLLECTIONS.HOLIDAYS)
     .where('id', '==', id).limit(1).get();
   if (snap.empty) return false;
 
   const updateData: Partial<Holiday> = { date, name, type, recurring };
-  if (type === 'municipal' && employee_ids && employee_ids.length > 0) {
-    updateData.employee_ids = employee_ids;
-  } else {
-    // Remove employee_ids if type changed away from municipal
+  if (type === 'municipal' && cities && cities.length > 0) {
+    // Moving to cities drops the old name list
+    updateData.cities = cities;
     updateData.employee_ids = [];
+  } else if (type === 'municipal' && employee_ids && employee_ids.length > 0) {
+    updateData.employee_ids = employee_ids;
+    updateData.cities = [];
+  } else {
+    // Remove employee_ids/cities if type changed away from municipal
+    updateData.employee_ids = [];
+    updateData.cities = [];
   }
 
   await snap.docs[0].ref.update(updateData);
@@ -2475,9 +2526,9 @@ export async function deleteHoliday(id: number): Promise<boolean> {
 
 /**
  * Check if a given date is a holiday for everyone.
- * Municipal holidays with a specific employee_ids list are partial (per-employee)
- * and are NOT considered a full-day holiday — they are checked individually in
- * isWorkingDayForEmployee instead.
+ * Municipal holidays with cities (or an old-style employee_ids list) are partial
+ * (per-employee) and are NOT considered a full-day holiday — they are checked
+ * individually (getHolidayCoverage / isWorkingDayForEmployee) instead.
  * For recurring holidays, only compares month and day.
  */
 export async function isHoliday(date: string): Promise<boolean> {
@@ -2485,8 +2536,8 @@ export async function isHoliday(date: string): Promise<boolean> {
   const [year, month, day] = date.split('-');
 
   return holidays.some(h => {
-    // Partial municipal holiday — only affects specific employees, not everyone
-    if (h.type === 'municipal' && h.employee_ids && h.employee_ids.length > 0) return false;
+    // Partial municipal holiday (list or cities) — only affects specific employees, not everyone
+    if (isPartialHoliday(h)) return false;
 
     if (h.recurring) {
       // For recurring holidays, only compare month and day
@@ -2520,24 +2571,33 @@ export async function getHolidayForDate(date: string): Promise<Holiday | undefin
 
 /** Who a date's holidays give the day off to */
 export interface HolidayCoverage {
-  /** National/state/company holiday (static list or panel), or a municipal one without a list */
+  /** National/state/company holiday (static list or panel), or a municipal one without a list or cities */
   everyone: boolean;
-  /** Employees listed on the date's municipal holidays */
+  /** Employees covered by the date's municipal holidays (their city, or listed on an old-style one) */
   employeeIds: Set<number>;
 }
 
 /**
- * Holiday coverage for a date, across every holiday registered for it — a city's
- * municipal holiday lists only the people who take it off, and two cities can
- * share a date.
+ * Holiday coverage for a date, across every holiday registered for it — a municipal
+ * holiday covers whoever works in its cities (or, old style, the people listed on it),
+ * and two cities can share a date.
  */
 export async function getHolidayCoverage(date: string): Promise<HolidayCoverage> {
   const coverage: HolidayCoverage = { everyone: isStaticHoliday(date), employeeIds: new Set() };
+  const cities = new Set<string>();
   for (const h of await getHolidaysOnDate(date)) {
-    if (h.type === 'municipal' && h.employee_ids && h.employee_ids.length > 0) {
-      for (const id of h.employee_ids) coverage.employeeIds.add(id);
-    } else {
+    if (!isPartialHoliday(h)) {
       coverage.everyone = true;
+      continue;
+    }
+    for (const id of h.employee_ids ?? []) coverage.employeeIds.add(id);
+    for (const city of h.cities ?? []) cities.add(city);
+  }
+  // A city's holiday also covers whoever joined a store there after it was registered
+  if (cities.size > 0) {
+    for (const emp of await getAllEmployees()) {
+      const city = employeeCity(emp);
+      if (city && cities.has(city) && getsMunicipalHolidays(emp)) coverage.employeeIds.add(emp.id);
     }
   }
   return coverage;
@@ -2567,7 +2627,7 @@ export async function getHolidaysForYear(year: number): Promise<Holiday[]> {
 }
 
 // Import static holiday check
-import { isHoliday as isStaticHoliday, isWorkingDay as isStaticWorkingDay, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission, ABSENCE_CLASSIFICATIONS, type ScheduleType } from '../config/constants';
+import { isHoliday as isStaticHoliday, isWorkingDay as isStaticWorkingDay, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission, ABSENCE_CLASSIFICATIONS, type ScheduleType, staticHolidayName, UNIT_CITIES, isCity, CALENDAR_NOTES, FOLGA_DAY_RULES, UNITS_OPEN_ON_MUNICIPAL_HOLIDAYS, type City, type FolgaDayRule } from '../config/constants';
 
 /**
  * Check if a date is a holiday (combines static + database holidays)
@@ -3195,6 +3255,8 @@ export interface Folga {
   type: 'integral' | 'partial';
   hours_off: number; // 8 for integral; 1–7 for weekday partial; 1–3 for Saturday partial
   notes: string | null;
+  // Hour-bank compensation — the only kind some days accept (FOLGA_DAY_RULES); missing = false
+  is_compensation?: boolean;
   created_at: string;
   created_by: string | null;
 }
@@ -3353,7 +3415,8 @@ export async function insertFolga(
   type: 'integral' | 'partial',
   hoursOff: number,
   notes?: string,
-  createdBy?: string
+  createdBy?: string,
+  isCompensation?: boolean
 ): Promise<{ id: number }> {
   const id = await getNextId(COLLECTIONS.FOLGAS);
   const data: Folga = {
@@ -3367,6 +3430,7 @@ export async function insertFolga(
     created_at: new Date().toISOString(),
     created_by: createdBy || null,
   };
+  if (isCompensation) data.is_compensation = true;
   await getDb().collection(COLLECTIONS.FOLGAS).doc(String(id)).set(data);
   invalidateCache('records_units'); // folgas affect unit presence views
   return { id };
@@ -3377,13 +3441,17 @@ export async function updateFolga(
   date: string,
   type: 'integral' | 'partial',
   hoursOff: number,
-  notes?: string
+  notes?: string,
+  isCompensation?: boolean
 ): Promise<boolean> {
   const snap = await getDb().collection(COLLECTIONS.FOLGAS)
     .where('id', '==', id).limit(1).get();
   if (snap.empty) return false;
 
-  await snap.docs[0].ref.update({ date, type, hours_off: hoursOff, notes: notes || null });
+  await snap.docs[0].ref.update({
+    date, type, hours_off: hoursOff, notes: notes || null,
+    ...(typeof isCompensation === 'boolean' ? { is_compensation: isCompensation } : {}),
+  });
   invalidateCache('records_units'); // folgas affect unit presence views
   return true;
 }
@@ -3402,6 +3470,147 @@ export async function getFolgaById(id: number): Promise<Folga | undefined> {
     .where('id', '==', id).limit(1).get();
   if (snap.empty) return undefined;
   return snap.docs[0].data() as Folga;
+}
+
+// ─── Calendário de folgas do gestor (escala 5x2) ──────────────
+
+export interface CalendarHoliday {
+  date: string;
+  name: string;
+  type: Holiday['type'];
+  /** Municipal: which of the team's cities it covers */
+  cities?: string[];
+  /** Municipal, old style (list of names): who of the team is on the list */
+  employee_ids?: number[];
+}
+
+export interface FolgaCalendar {
+  from: string;
+  to: string;
+  /** Cities of the team, whose municipal holidays are shown */
+  cities: string[];
+  holidays: CalendarHoliday[];
+  /** RH notes per date (5x2 schedule) */
+  notes: Record<string, string>;
+  /** Dates where scheduling a folga is restricted */
+  rules: Record<string, FolgaDayRule>;
+  vacations: { employee_id: number; employee_name: string; start_date: string; end_date: string }[];
+  /**
+   * The team, for the weekly count of days off: city (municipal holidays) and the
+   * weekdays the registration already gives off (Sunday, Saturday off, exemptions)
+   */
+  team: {
+    id: number; name: string; city: string | null; off_weekdays: number[]; admission_date: string | null;
+    /** false = their unit opens on municipal holidays (Loja Sustentável) */
+    municipal_holidays: boolean;
+  }[];
+}
+
+/** Weekdays (0 = Sunday) that are never working days for the person — as isWorkingDayForEmployee */
+function offWeekdaysFor(emp: Employee): number[] {
+  const days = new Set<number>(emp.exemption_days ?? []);
+  if (!isLojaSustentavelEmployee(emp)) days.add(0);
+  if (emp.works_saturday === false) days.add(6);
+  return [...days].sort((a, b) => a - b);
+}
+
+function eachDate(from: string, to: string): string[] {
+  const dates: string[] = [];
+  const cursor = new Date(from + 'T12:00:00Z');
+  const last = new Date(to + 'T12:00:00Z');
+  while (cursor <= last) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+/**
+ * The gestor's folga calendar for [from, to]: holidays for everyone (static list +
+ * panel), the municipal ones of the team's cities, the RH's 5x2 notes and rules, and
+ * the team's vacations. The team's folgas come from getFolgasByLeader.
+ */
+export async function getFolgaCalendar(leaderId: number, from: string, to: string): Promise<FolgaCalendar> {
+  const team = await getEmployeesByLeaderId(leaderId);
+  const teamIds = new Set(team.map(e => e.id));
+  const cities = new Set<string>();
+  for (const emp of team) {
+    // Someone in a two-city card whose city the RH hasn't set yet: both cities' holidays show
+    const city = employeeCity(emp);
+    for (const c of city ? [city] : cityOptionsFor(emp)) cities.add(c);
+  }
+
+  const holidays: CalendarHoliday[] = [];
+  const seen = new Set<string>();
+  const add = (h: CalendarHoliday) => {
+    // One entry per date for holidays that cover everyone (the panel repeats some of the
+    // static list); municipal holidays of different cities can share a date
+    const key = h.type === 'municipal' ? `${h.date}|${h.name.trim().toLowerCase()}` : `${h.date}|todos`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    holidays.push(h);
+  };
+
+  const firstYear = Number(from.slice(0, 4));
+  const lastYear = Number(to.slice(0, 4));
+  for (const h of await getAllHolidays()) {
+    const dates = h.recurring
+      ? Array.from({ length: lastYear - firstYear + 1 }, (_, i) => `${firstYear + i}${h.date.slice(4)}`)
+      : [h.date];
+    for (const date of dates) {
+      if (date < from || date > to) continue;
+      if (!isPartialHoliday(h)) {
+        add({ date, name: h.name, type: h.type });
+      } else if (h.cities?.length) {
+        const mine = h.cities.filter(c => cities.has(c));
+        if (mine.length > 0) add({ date, name: h.name, type: 'municipal', cities: mine });
+      } else if (h.employee_ids?.some(id => teamIds.has(id))) {
+        add({ date, name: h.name, type: 'municipal', employee_ids: h.employee_ids.filter(id => teamIds.has(id)) });
+      }
+    }
+  }
+  // The panel's names win (added first); the static list fills in the rest
+  for (const date of eachDate(from, to)) {
+    const name = staticHolidayName(date);
+    if (name) add({ date, name, type: 'national' });
+  }
+  holidays.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+
+  const inRange = <T>(byDate: Readonly<Record<string, T>>): Record<string, T> =>
+    Object.fromEntries(Object.entries(byDate).filter(([date]) => date >= from && date <= to));
+
+  // Only vacations still running at `from` (the collection keeps every past one)
+  const vacSnap = await getDb().collection(COLLECTIONS.VACATIONS).where('end_date', '>=', from).get();
+  const names = new Map(team.map(e => [e.id, e.name]));
+  const vacations = docsToArray<Vacation>(vacSnap)
+    .filter(v => v.start_date <= to && teamIds.has(v.employee_id))
+    .map(v => ({
+      employee_id: v.employee_id,
+      employee_name: names.get(v.employee_id) ?? '',
+      start_date: v.start_date,
+      end_date: v.end_date,
+    }))
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+
+  return {
+    from,
+    to,
+    cities: [...cities].sort((a, b) => a.localeCompare(b)),
+    holidays,
+    notes: inRange(CALENDAR_NOTES),
+    rules: inRange(FOLGA_DAY_RULES),
+    vacations,
+    team: team
+      .map(e => ({
+        id: e.id,
+        name: e.name,
+        city: employeeCity(e),
+        off_weekdays: offWeekdaysFor(e),
+        admission_date: e.admission_date ?? null,
+        municipal_holidays: getsMunicipalHolidays(e),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
 }
 
 // ─── Records without Adjustment (Reforço de Ajuste) ────────────

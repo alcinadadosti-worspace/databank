@@ -1,6 +1,26 @@
 import { Router, Request, Response } from 'express';
 import * as queries from '../models/queries';
 import { syncHolidaysForYear, syncUpcomingHolidays, getAvailableYears } from '../services/holiday-sync';
+import { CITIES, isCity } from '../config/constants';
+
+/**
+ * Cities of a municipal holiday (undefined for other types), or an error message.
+ * A municipal holiday needs its cities (or, old style, a list of names): one with
+ * neither would count as a holiday for the whole company.
+ */
+function parseMunicipalCities(type: string, cities: unknown, ids: number[] | undefined): string[] | undefined | string {
+  if (type !== 'municipal') return undefined;
+  if (cities !== undefined && !Array.isArray(cities)) return 'cities deve ser uma lista';
+  const list = [...new Set((cities as unknown[] | undefined) ?? [])];
+  const invalid = list.filter(c => !isCity(c));
+  if (invalid.length > 0) {
+    return `Cidade inválida: ${invalid.join(', ')}. Use: ${CITIES.join(', ')}`;
+  }
+  if (list.length === 0 && !(ids && ids.length > 0)) {
+    return 'Feriado municipal precisa de ao menos uma cidade';
+  }
+  return list.length > 0 ? (list as string[]) : undefined;
+}
 
 const router = Router();
 
@@ -75,8 +95,15 @@ router.post('/', async (req: Request, res: Response) => {
       ? employee_ids.filter((id: unknown) => typeof id === 'number')
       : undefined;
 
-    const result = await queries.insertHoliday(date, name, type, recurring === true, ids);
-    await queries.logAudit('HOLIDAY_CREATED', 'holiday', result.id, `${name} - ${date}`);
+    const cityList = parseMunicipalCities(type, req.body.cities, ids);
+    if (typeof cityList === 'string') {
+      res.status(400).json({ error: cityList });
+      return;
+    }
+
+    const result = await queries.insertHoliday(date, name, type, recurring === true, ids, cityList);
+    await queries.logAudit('HOLIDAY_CREATED', 'holiday', result.id,
+      `${name} - ${date}${cityList?.length ? ` (${cityList.join(', ')})` : ''}`);
 
     res.status(201).json({ success: true, id: result.id, message: 'Feriado criado com sucesso' });
   } catch (error) {
@@ -116,13 +143,20 @@ router.put('/:id', async (req: Request, res: Response) => {
       ? employee_ids.filter((eid: unknown) => typeof eid === 'number')
       : undefined;
 
-    const updated = await queries.updateHoliday(id, date, name, type, recurring === true, ids);
+    const cityList = parseMunicipalCities(type, req.body.cities, ids);
+    if (typeof cityList === 'string') {
+      res.status(400).json({ error: cityList });
+      return;
+    }
+
+    const updated = await queries.updateHoliday(id, date, name, type, recurring === true, ids, cityList);
     if (!updated) {
       res.status(404).json({ error: 'Holiday not found' });
       return;
     }
 
-    await queries.logAudit('HOLIDAY_UPDATED', 'holiday', id, `${name} - ${date}`);
+    await queries.logAudit('HOLIDAY_UPDATED', 'holiday', id,
+      `${name} - ${date}${cityList?.length ? ` (${cityList.join(', ')})` : ''}`);
 
     res.json({ success: true, message: 'Feriado atualizado com sucesso' });
   } catch (error) {
