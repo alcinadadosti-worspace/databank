@@ -53,7 +53,8 @@ app.use('/api/medical-certificates', medicalCertificatesRouter);
 
 // Health check
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  // commit: which deploy is live (Render sets RENDER_GIT_COMMIT), to confirm a push went out
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null });
 });
 
 async function start(): Promise<void> {

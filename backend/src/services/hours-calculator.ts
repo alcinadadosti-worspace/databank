@@ -40,7 +40,8 @@ function timeToMinutes(time: string): number {
  *   Morning = punch2 - punch1
  *   Afternoon = punch4 - punch3
  *   Total = Morning + Afternoon
- *   Expected = 480 min (8h) until 13/12/2026; 504 min (8h24, almoço de 1h36) from 14/12/2026
+ *   Expected = 480 min (8h) until 13/12/2026; 504 min (8h24, almoço de 1h36) from 14/12/2026;
+ *   540 min (9h, almoço de 1h) in the teams of hasOneHourLunch
  *   (getExpectedMinutes / getStandardWeekdayMinutes)
  *
  * Saturdays:
@@ -186,6 +187,9 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
 
 /** Minimal employee shape needed to recalculate a day's hours. */
 export interface EmployeeScheduleInfo {
+  /** id and gestor decide the 1h lunch (hasOneHourLunch): pass the whole employee */
+  id?: number;
+  leader_id?: number | null;
   name?: string | null;
   is_apprentice?: boolean;
   expected_daily_minutes?: number;

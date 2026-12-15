@@ -8,7 +8,7 @@ import {
 import { formatDate } from '@/lib/utils';
 
 const JOURNEY_LABELS: Record<ImportJourney, string> = {
-  padrao: 'Padrão — 8h24 de segunda a sexta (almoço de 1h36)',
+  padrao: 'Padrão — 8h24 de segunda a sexta (almoço de 1h36); 9h nos times do João Antonio, Erick Café, Ana Clara e Keliany (almoço de 1h)',
   aprendiz: 'Jovem aprendiz — 4h por dia',
   loja_sustentavel: 'Loja Sustentável — rodízio de 12h (2 batidas)',
   sem_almoco: 'Sem almoço — 8h corridas (2 batidas)',

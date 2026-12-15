@@ -19,7 +19,7 @@ const SATURDAY_SHORT: Record<ImportSaturday, string> = {
 };
 
 const JOURNEY_SHORT: Record<ImportJourney, string> = {
-  padrao: 'padrão (8h24)',
+  padrao: 'padrão (8h24, ou 9h nos times do João Antonio, Erick Café, Ana Clara e Keliany)',
   aprendiz: 'jovem aprendiz (4h)',
   loja_sustentavel: 'rodízio da Loja Sustentável',
   sem_almoco: 'sem almoço (8h corridas)',

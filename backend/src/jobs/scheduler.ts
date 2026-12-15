@@ -162,11 +162,12 @@ export function startScheduler(): void {
   jobs.push(saturdayLateExitReminderJob);
   console.log('[scheduler] Saturday late exit reminder: 13:50 (Sat) — Loja Palmeira dos Indios, Loja Penedo');
 
-  // Lunch return reminder check every 5 minutes, 13:00-16:55, Mon-Fri. Lunch is 1h36 since
-  // 14/12/2026: a 12:00 lunch ends at 13:36 and is reminded at 13:26 (the 2h lunch started at 14:00).
+  // Lunch return reminder check every 5 minutes, 12:00-16:55, Mon-Fri. Lunch is 1h36 since
+  // 14/12/2026 (a 12:00 lunch is reminded at 13:26), but 1h in the teams of João Antonio, Erick Café,
+  // Ana Clara and Keliany (a 12:00 lunch is reminded at 12:50, an 11:30 one at 12:20).
   // Each check reads the day's records, so the window starts no earlier than needed.
   const lunchReturnReminderJob = CronJob.from({
-    cronTime: '*/5 13-16 * * 1-5',
+    cronTime: '*/5 12-16 * * 1-5',
     onTick: async () => {
       try {
         await checkLunchReturnReminders();
@@ -178,7 +179,7 @@ export function startScheduler(): void {
     timeZone: 'America/Sao_Paulo',
   });
   jobs.push(lunchReturnReminderJob);
-  console.log('[scheduler] Lunch return reminder: every 5 min (Mon-Fri, 13:00-16:55)');
+  console.log('[scheduler] Lunch return reminder: every 5 min (Mon-Fri, 12:00-16:55)');
 
   // ─── Holiday Sync ─────────────────────────────────────────────
 

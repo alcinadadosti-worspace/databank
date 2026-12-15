@@ -4,11 +4,11 @@ export const WORK_SCHEDULE = {
   ENTRY_TIME: '08:00',
   /** Lunch break start */
   LUNCH_START: '12:00',
-  /** Lunch break end (1h36 de almoço desde 14/12/2026; antes eram 2h, até 14:00) */
+  /** Lunch break end (1h36 de almoço desde 14/12/2026; antes eram 2h, até 14:00). Times com almoço de 1h: hasOneHourLunch */
   LUNCH_END: '13:36',
   /** Expected end time */
   EXIT_TIME: '18:00',
-  /** Lunch duration in minutes: 1h36 desde 14/12/2026 (antes 120). Usado no lembrete de volta do almoço */
+  /** Lunch duration in minutes: 1h36 desde 14/12/2026 (antes 120); 1h nos times de hasOneHourLunch (getLunchMinutes) */
   LUNCH_DURATION_MINUTES: 96,
   /** Expected daily work in minutes (8h) - Monday to Friday */
   EXPECTED_DAILY_MINUTES: 480,
@@ -298,6 +298,9 @@ export const SATURDAY_MINUTES_OPTIONS = [240, 360] as const;
 
 /** What the journey rules read from an employee (any employee object fits) */
 export interface ScheduleProfile {
+  /** Employee id and gestor: the 1h lunch (hasOneHourLunch) goes by team */
+  id?: number | null;
+  leader_id?: number | null;
   name?: string | null;
   saturday_minutes?: number | null;
   schedule_type?: string | null;
@@ -423,6 +426,7 @@ export function hasExtendedSaturday(subject: ScheduleSubject): boolean {
  * de semana padrão passa de 8h (480) para 8h24 (504). Dias anteriores seguem em 480.
  * Não muda: sábado (sem almoço), aprendiz, Loja Sustentável, jornada "sem almoço" e quem tem
  * horário próprio por dia (schedule_overrides) — esses mantêm a jornada do cadastro.
+ * Os times do João Antonio, do Erick Café, da Ana Clara e da Keliany têm almoço de 1h (LUNCH_1H_START, abaixo).
  */
 export const LUNCH_1H36_START = '2026-12-14';
 export const EXPECTED_DAILY_MINUTES_LUNCH_1H36 = 504;
@@ -433,9 +437,40 @@ export function getStandardWeekdayMinutes(dateStr: string): number {
 }
 
 /**
+ * Almoço de 1h (12:00–13:00) desde 14/12/2026 nos times do João Antonio (líder 3), do Erick Café (7),
+ * da Ana Clara (9) e da Keliany (18: Loja Palmeira dos Índios e Loja Sustentável), e para os próprios
+ * líderes (Erick e Ana Clara batem ponto no time do Romulo). A saída segue às 18:00, então o dia de
+ * semana deles é de 9h (540). A regra segue o time: quem o RH puser num desses times pelo painel passa
+ * a ter 1h de almoço; quem sair volta para 1h36. Sábado, aprendiz, o rodízio de 12h da Loja Sustentável
+ * (2 batidas, sem almoço), jornada "sem almoço" e horário próprio (schedule_overrides) não mudam.
+ */
+export const LUNCH_1H_START = '2026-12-14';
+export const LUNCH_1H_LEADER_IDS: ReadonlySet<number> = new Set([3, 7, 9, 18]);
+/**
+ * Cadastros de colaborador dos próprios líderes: João Antonio (1) e Keliany (129) não batem ponto;
+ * Ana Clara (45) e Erick Café (46) batem
+ */
+export const LUNCH_1H_EMPLOYEE_IDS: ReadonlySet<number> = new Set([1, 45, 46, 129]);
+export const LUNCH_1H_MINUTES = 60;
+export const EXPECTED_DAILY_MINUTES_LUNCH_1H = 540;
+
+/** Almoço de 1h nesse dia: times do João Antonio, Erick Café, Ana Clara e Keliany (e eles mesmos), desde 14/12/2026 */
+export function hasOneHourLunch(subject: ScheduleSubject, dateStr: string): boolean {
+  if (dateStr < LUNCH_1H_START || !subject || typeof subject === 'string') return false;
+  return (subject.leader_id != null && LUNCH_1H_LEADER_IDS.has(Number(subject.leader_id)))
+    || (subject.id != null && LUNCH_1H_EMPLOYEE_IDS.has(Number(subject.id)));
+}
+
+/** Minutos de almoço do dia (lembrete de volta do almoço): 1h nos times acima, 1h36 para os demais */
+export function getLunchMinutes(subject: ScheduleSubject, dateStr: string): number {
+  return hasOneHourLunch(subject, dateStr) ? LUNCH_1H_MINUTES : WORK_SCHEDULE.LUNCH_DURATION_MINUTES;
+}
+
+/**
  * Get expected work minutes for a given date
  * Returns 0 for non-working days, employee-specific minutes for Saturday, and for weekdays
- * 480 (8h) until 13/12/2026 / 504 (8h24, almoço de 1h36) from 14/12/2026
+ * 480 (8h) until 13/12/2026 / 504 (8h24, almoço de 1h36) from 14/12/2026 — or 540 (9h, almoço
+ * de 1h) in the teams of hasOneHourLunch
  */
 export function getExpectedMinutes(
   dateStr: string,
@@ -461,8 +496,10 @@ export function getExpectedMinutes(
   }
 
   if (isApprentice) return apprenticeMinutes;
-  // Horário próprio ou sem almoço: o almoço de 1h36 não muda a jornada do cadastro
+  // Horário próprio ou sem almoço: o almoço de 1h36 (ou de 1h) não muda a jornada do cadastro
   if (hasOverrides || isNoLunchEmployee(employee)) return WORK_SCHEDULE.EXPECTED_DAILY_MINUTES;
+  // Almoço de 1h com saída às 18:00 (times do João Antonio, Erick Café, Ana Clara e Keliany): 9h
+  if (hasOneHourLunch(employee, dateStr)) return EXPECTED_DAILY_MINUTES_LUNCH_1H;
   return getStandardWeekdayMinutes(dateStr);
 }
 
