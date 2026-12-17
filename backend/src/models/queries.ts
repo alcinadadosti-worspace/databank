@@ -1866,7 +1866,8 @@ export async function getUnitRecords(date: string): Promise<UnitData[]> {
   const regularEmployees: EmployeeWithLeader[] = [];
 
   for (const emp of employees) {
-    if (emp.no_punch_required === true) {
+    // show_in_team_unit: não bate ponto, mas aparece no cartão do próprio time (com o selo "Sem ponto")
+    if (emp.no_punch_required === true && emp.show_in_team_unit !== true) {
       noPunchEmployees.push(emp);
     } else {
       regularEmployees.push(emp);
@@ -2322,6 +2323,7 @@ export interface Employee {
   is_intern?: boolean;
   expected_daily_minutes: number;
   no_punch_required: boolean;
+  show_in_team_unit?: boolean; // Sem ponto, mas no cartão do time na aba Unidades (em vez de "Sem Ponto")
   works_saturday: boolean;
   exemption_days?: number[]; // Days of week exempt from punching: 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
   exemption_reason?: string; // Human-readable reason (e.g., "Curso às terças-feiras")
