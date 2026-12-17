@@ -1737,12 +1737,15 @@ export function legacyUnitNameFor(emp: { name: string; leader_id: number | null 
  * any card. Moving someone by changing just `leader_id` (the usual procedure) makes a
  * stale `unit_name` stop counting, so they follow the new gestor instead of staying in
  * the old card where nobody can adjust them.
+ * A store leader stays in the card of the store they run (STORE_LEADER_MAPPING) whoever their
+ * own gestor is: Mariane runs Loja Penedo and answers to Taciane (11) since Dec/2026.
  */
-export function explicitUnitNameFor(emp: { leader_id: number | null; unit_name?: string | null }): string | null {
+export function explicitUnitNameFor(emp: { name?: string | null; leader_id: number | null; unit_name?: string | null }): string | null {
   const unitName = emp.unit_name;
   if (!unitName || emp.leader_id === null || emp.leader_id === undefined) return null;
   const cardLeader = UNIT_CARD_LEADER.get(unitName);
   if (cardLeader === undefined) return null;
+  if (STORE_LEADER_MAPPING[(emp.name ?? '').toLowerCase()] === cardLeader) return unitName;
   if (cardLeader === (MERGED_INTO_LEADER[emp.leader_id] ?? emp.leader_id)) return unitName;
   return unitChoicesForLeader(emp.leader_id).options.includes(unitName) ? unitName : null;
 }
