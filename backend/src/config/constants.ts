@@ -306,6 +306,8 @@ export interface ScheduleProfile {
   schedule_type?: string | null;
   /** Escala 5x2 da pessoa por semana (getWeekScale) */
   escala_5x2?: Record<string, string> | null;
+  /** Domingos trabalhados: { 'YYYY-MM-DD': minutos } (getSundayShiftMinutes) */
+  sunday_shifts?: Record<string, number> | null;
 }
 
 /** The rules take the employee (preferred) or, for legacy callers, just the name */
@@ -429,6 +431,18 @@ export function getWeekScale(subject: ScheduleSubject, dateStr: string): WeekSca
 }
 
 /**
+ * Domingo em que a pessoa trabalha (employee.sunday_shifts: { 'YYYY-MM-DD': minutos }), em turno
+ * direto com 2 batidas como o sábado — ex.: 08:00–14:00 = 360. null = domingo normal, sem trabalho.
+ * A Loja Sustentável tem o rodízio próprio e não usa este campo.
+ */
+export function getSundayShiftMinutes(subject: ScheduleSubject, dateStr: string): number | null {
+  if (!subject || typeof subject === 'string' || isLojaSustentavelEmployee(subject)) return null;
+  const minutes = subject.sunday_shifts?.[dateStr];
+  if (typeof minutes !== 'number' || !(minutes > 0)) return null;
+  return new Date(dateStr + 'T12:00:00Z').getUTCDay() === 0 ? minutes : null;
+}
+
+/**
  * Return the expected Saturday work minutes for a given employee: 360 in a week whose folga is
  * on a weekday (escala 5x2, needs the date), otherwise their
  * `saturday_minutes` when set, otherwise 360 (08:00–14:00) for the legacy list
@@ -515,6 +529,9 @@ export function getExpectedMinutes(
   employee?: ScheduleSubject,
   scheduleOverrides?: Record<string, number>,
 ): number {
+  const sundayShift = getSundayShiftMinutes(employee, dateStr);
+  if (sundayShift !== null) return sundayShift;
+
   if (!isWorkingDay(dateStr)) {
     return 0;
   }

@@ -1,6 +1,6 @@
 import { fetchPunches, SolidesPunchRecord } from '../services/solides-api';
 import { shouldAlert, CalculationResult, calculateDailyHoursForEmployee } from '../services/hours-calculator';
-import { WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo } from '../config/constants';
+import { WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo } from '../config/constants';
 import * as queries from '../models/queries';
 import { sendEmployeeAlert } from '../slack/bot';
 import { env } from '../config/env';
@@ -181,9 +181,12 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
       const isNoLunch = isNoLunchEmployee(employee);
       const isSundayDate = new Date(date + 'T12:00:00Z').getUTCDay() === 0;
 
+      // Turno de domingo lançado no cadastro (sunday_shifts): dia de trabalho, 2 batidas
+      const worksThisSunday = getSundayShiftMinutes(employee, date) !== null;
+
       // Skip non-working days (Loja Sustentável employees work on Sundays). A municipal
       // holiday the employee is listed on counts as a holiday for them: no "Atraso" alert.
-      const workingDay = ((isLojasSustentavel && isSundayDate) || await queries.isWorkingDayAsync(date))
+      const workingDay = ((isLojasSustentavel && isSundayDate) || worksThisSunday || await queries.isWorkingDayAsync(date))
         && !(await queries.getHolidayCoverage(date)).employeeIds.has(employee.id);
       if (!workingDay) {
         // Still save the punches but don't calculate/classify
@@ -225,7 +228,7 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
       expectedMinutes = Math.max(0, expectedMinutes - minutesOff);
 
       // Saturday, apprentices, Loja Sustentável, and no-lunch employees only need 1 complete pair; regular weekdays need 2
-      const minPairs = (isSat || isApprentice || isLojasSustentavel || isNoLunch) ? 1 : 2;
+      const minPairs = (isSat || worksThisSunday || isApprentice || isLojasSustentavel || isNoLunch) ? 1 : 2;
 
       let result: CalculationResult | null = null;
       if (manualFields.size > 0) {

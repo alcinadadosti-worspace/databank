@@ -1,6 +1,6 @@
 import * as queries from '../models/queries';
 import { sendManagerWeeklySummary, sendManagerDailySummary, sendNoRecordNotification, sendMissingPunchNotification, sendLateStartNotification, sendLatePunchNotification } from '../slack/bot';
-import { WORK_SCHEDULE, isLojaSustentavelEmployee, isNoLunchEmployee } from '../config/constants';
+import { getSundayShiftMinutes, WORK_SCHEDULE, isLojaSustentavelEmployee, isNoLunchEmployee } from '../config/constants';
 import { syncPunches } from './sync-punches';
 
 /**
@@ -162,7 +162,9 @@ export async function checkPreviousDayRecords(): Promise<void> {
       }
 
       const punchCount = countPunches(record);
-      const expectedPunches = getExpectedPunches(isSaturday, employee);
+      // Sábado ou turno de domingo lançado no cadastro: entrada e saída
+      const isShortDay = isSaturday || getSundayShiftMinutes(employee, date) !== null;
+      const expectedPunches = getExpectedPunches(isShortDay, employee);
 
       // Case 1: No record or no punches → sem_registro, notify manager
       if (punchCount === 0) {
@@ -177,7 +179,7 @@ export async function checkPreviousDayRecords(): Promise<void> {
       if (punchCount < expectedPunches) {
         if (record) {
           await queries.updateRecordClassification(record.id, 'ajuste');
-          const missingPunches = getMissingPunches(record, isSaturday, employee);
+          const missingPunches = getMissingPunches(record, isShortDay, employee);
           await sendMissingPunchNotification(employee, record, date, missingPunches);
         }
         continue;
@@ -194,7 +196,7 @@ export async function checkPreviousDayRecords(): Promise<void> {
       // For weekdays: check punch_1, punch_2, punch_3 (punch_4 is the last)
       // For Saturdays, apprentices, or Loja Sustentável: check punch_1 only (punch_2 is the last)
       if (record) {
-        const isTwoPunch = isSaturday || employee.is_apprentice || employee.is_intern || isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee);
+        const isTwoPunch = isShortDay || employee.is_apprentice || employee.is_intern || isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee);
         const punchesBeforeLast = isTwoPunch
           ? [record.punch_1]
           : [record.punch_1, record.punch_2, record.punch_3];

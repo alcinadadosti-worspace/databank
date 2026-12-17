@@ -1,4 +1,4 @@
-import { WORK_SCHEDULE, HourClassification, isSaturday, isWorkingDay, isHoliday, getExpectedMinutes, getSaturdayMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, type ScheduleProfile } from '../config/constants';
+import { WORK_SCHEDULE, HourClassification, isSaturday, isWorkingDay, isHoliday, getExpectedMinutes, getSaturdayMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, type ScheduleProfile } from '../config/constants';
 
 export interface PunchSet {
   punch1: string | null; // Entry
@@ -60,11 +60,12 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   const subject = options?.employee ?? options?.employeeName;
   const isLojasSustentavel = isLojaSustentavelEmployee(subject);
   const isNoLunch = isNoLunchEmployee(subject);
+  const sundayShift = date ? getSundayShiftMinutes(subject, date) : null;
 
   // Loja Sustentável employees work on Sundays but not on holidays
   if (date && isLojasSustentavel) {
     if (isHoliday(date)) return null;
-  } else if (date && !isWorkingDay(date)) {
+  } else if (date && sundayShift === null && !isWorkingDay(date)) {
     return null;
   }
 
@@ -92,7 +93,9 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
 
   // Get expected minutes
   let expectedMinutes: number;
-  if (isSat) {
+  if (sundayShift !== null) {
+    expectedMinutes = sundayShift;
+  } else if (isSat) {
     // Saturday: use per-employee schedule (defaults to 240 min / 12:00)
     expectedMinutes = getSaturdayMinutes(subject, date);
   } else if (options?.expectedMinutes !== undefined) {
@@ -104,8 +107,8 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   }
   expectedMinutes = Math.max(0, expectedMinutes - minutesOff);
 
-  // Saturday, Apprentice, or no-lunch employee: only need 2 punches (entry and exit)
-  if (isSat || isApprentice || isNoLunch) {
+  // Saturday, worked Sunday, Apprentice, or no-lunch employee: only need 2 punches (entry and exit)
+  if (isSat || sundayShift !== null || isApprentice || isNoLunch) {
     if (!punches.punch1 || !punches.punch2) {
       return null;
     }
@@ -197,6 +200,7 @@ export interface EmployeeScheduleInfo {
   saturday_minutes?: number | null;
   schedule_type?: string | null;
   escala_5x2?: Record<string, string> | null;
+  sunday_shifts?: Record<string, number> | null;
 }
 
 /**

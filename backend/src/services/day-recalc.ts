@@ -1,6 +1,6 @@
 import * as queries from '../models/queries';
 import { calculateDailyHoursForEmployee, type PunchSet, type EmployeeScheduleInfo } from './hours-calculator';
-import { isLojaSustentavelEmployee, todayInSaoPaulo } from '../config/constants';
+import { getSundayShiftMinutes, isLojaSustentavelEmployee, todayInSaoPaulo } from '../config/constants';
 
 export interface DayRecalcResult {
   totalWorkedMinutes: number | null;
@@ -20,9 +20,10 @@ export type RecalcEmployee = EmployeeScheduleInfo & { id: number };
 export async function recalculateDay(punches: PunchSet, date: string, employee: RecalcEmployee): Promise<DayRecalcResult> {
   const noHours = { totalWorkedMinutes: null, differenceMinutes: null };
 
-  // Loja Sustentável works on Sundays; everyone else follows the holiday calendar
+  // Loja Sustentável works on Sundays, and so does whoever has a sunday_shifts date; everyone else follows the holiday calendar
   const isSunday = new Date(date + 'T12:00:00Z').getUTCDay() === 0;
-  const workingDay = (isLojaSustentavelEmployee(employee) && isSunday) || await queries.isWorkingDayAsync(date);
+  const workingDay = (isLojaSustentavelEmployee(employee) && isSunday)
+    || getSundayShiftMinutes(employee, date) !== null || await queries.isWorkingDayAsync(date);
   if (!workingDay) return { ...noHours, classification: null };
 
   if ((await queries.getEmployeesOnVacation(date)).has(employee.id)) {

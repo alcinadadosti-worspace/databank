@@ -2337,6 +2337,8 @@ export interface Employee {
   schedule_type?: ScheduleType | null; // 'padrao' | 'loja_sustentavel' | 'sem_almoco'
   // Escala 5x2 por semana: { segunda-feira YYYY-MM-DD: 'sabado' | 'semana' } (getWeekScale em constants.ts)
   escala_5x2?: Record<string, string> | null;
+  // Domingos trabalhados: { 'YYYY-MM-DD': minutos }, 2 batidas (getSundayShiftMinutes em constants.ts)
+  sunday_shifts?: Record<string, number> | null;
   admission_date?: string | null;      // YYYY-MM-DD from Sólides; earlier days aren't working days
   // City for the municipal holidays, set by the RH only for cards with two cities
   // (UNIT_CITIES); everyone else takes their card's city (employeeCity)
@@ -2629,7 +2631,7 @@ export async function getHolidaysForYear(year: number): Promise<Holiday[]> {
 }
 
 // Import static holiday check
-import { isHoliday as isStaticHoliday, isWorkingDay as isStaticWorkingDay, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission, ABSENCE_CLASSIFICATIONS, type ScheduleType, staticHolidayName, UNIT_CITIES, isCity, CALENDAR_NOTES, FOLGA_DAY_RULES, UNITS_OPEN_ON_MUNICIPAL_HOLIDAYS, type City, type FolgaDayRule } from '../config/constants';
+import { isHoliday as isStaticHoliday, isWorkingDay as isStaticWorkingDay, getSundayShiftMinutes, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission, ABSENCE_CLASSIFICATIONS, type ScheduleType, staticHolidayName, UNIT_CITIES, isCity, CALENDAR_NOTES, FOLGA_DAY_RULES, UNITS_OPEN_ON_MUNICIPAL_HOLIDAYS, type City, type FolgaDayRule } from '../config/constants';
 
 /**
  * Check if a date is a holiday (combines static + database holidays)
@@ -2677,7 +2679,7 @@ export async function isWorkingDayForEmployee(dateStr: string, employee: Employe
 
   // Sunday - Loja Sustentável employees work on Sundays (except holidays)
   if (dayOfWeek === 0) {
-    if (isLojaSustentavelEmployee(employee)) {
+    if (isLojaSustentavelEmployee(employee) || getSundayShiftMinutes(employee, dateStr) !== null) {
       return !isOffForHoliday(await getHolidayCoverage(dateStr), employee.id);
     }
     return false;
@@ -3637,10 +3639,10 @@ function isDateSaturday(dateStr: string): boolean {
 /** Which punches a day is missing, by the employee's schedule (2 on Saturday/apprentice/intern/Loja Sustentável). */
 export function computeMissingPunchesForRecord(
   record: { punch_1?: string | null; punch_2?: string | null; punch_3?: string | null; punch_4?: string | null; date: string },
-  employee: { name: string; is_apprentice?: boolean; is_intern?: boolean; saturday_minutes?: number | null; schedule_type?: string | null }
+  employee: { name: string; is_apprentice?: boolean; is_intern?: boolean; saturday_minutes?: number | null; schedule_type?: string | null; sunday_shifts?: Record<string, number> | null }
 ): string[] {
   const isSat = isDateSaturday(record.date);
-  const isTwoPunch = isSat || !!employee.is_apprentice || !!employee.is_intern || isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee);
+  const isTwoPunch = isSat || getSundayShiftMinutes(employee, record.date) !== null || !!employee.is_apprentice || !!employee.is_intern || isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee);
   const missing: string[] = [];
   if (!record.punch_1) missing.push('Entrada');
   if (isTwoPunch) {
