@@ -231,10 +231,10 @@ export const CALENDAR_NOTES: Readonly<Record<string, string>> = {
   '2026-12-25': 'Natal: feriado, descanso a mais (não é folga)',
   '2026-12-26': 'Todos trabalham: a folga de 08/12 já contou como folga desta semana',
   '2026-12-27': 'Folga obrigatória (domingo)',
-  '2026-12-28': 'Todos trabalham: sem folga',
-  '2026-12-29': 'Todos trabalham: sem folga',
-  '2026-12-30': 'Todos trabalham: sem folga',
-  '2026-12-31': 'Todos trabalham: sem folga',
+  '2026-12-28': 'Sem folga, a não ser as que já estão na escala da loja',
+  '2026-12-29': 'Sem folga, a não ser as que já estão na escala da loja',
+  '2026-12-30': 'Sem folga, a não ser as que já estão na escala da loja',
+  '2026-12-31': 'Sem folga, a não ser as que já estão na escala da loja',
   '2027-01-01': 'Feriado: descanso a mais (não é folga)',
   '2027-01-02': 'Folga coletiva: conta como 1 das 2 folgas',
   '2027-01-03': 'Folga de todos (domingo)',
@@ -304,6 +304,8 @@ export interface ScheduleProfile {
   name?: string | null;
   saturday_minutes?: number | null;
   schedule_type?: string | null;
+  /** Escala 5x2 da pessoa por semana (getWeekScale) */
+  escala_5x2?: Record<string, string> | null;
 }
 
 /** The rules take the employee (preferred) or, for legacy callers, just the name */
@@ -400,11 +402,40 @@ export function isNoLunchEmployee(subject: ScheduleSubject): boolean {
 }
 
 /**
- * Return the expected Saturday work minutes for a given employee: their
+ * Escala 5x2, por pessoa e por semana (employee.escala_5x2: { segunda-feira 'YYYY-MM-DD': tipo }):
+ *   'sabado' — folga sábado e domingo: seg–sex 08:00–18:00 com 1h36 de almoço (504)
+ *   'semana' — folga domingo e um dia de seg a sex: 08:00–18:00 com 1h de almoço (540) e
+ *              sábado 08:00–14:00 (360)
+ * As duas fecham 42h. Semana sem escala lançada segue a regra do time (hasOneHourLunch) e o
+ * sábado do cadastro. Não vale para aprendiz, Loja Sustentável, "sem almoço" nem para os dias de
+ * semana de quem tem schedule_overrides.
+ */
+export type WeekScale = 'sabado' | 'semana';
+
+/** Dias antes disto (14–16/12) ficam com a regra do time: a escala por pessoa ainda não tinha sido avisada */
+export const WEEK_SCALE_START = '2026-12-17';
+
+/** Segunda-feira da semana (seg–dom) da data */
+export function weekMonday(dateStr: string): string {
+  const d = new Date(dateStr + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+export function getWeekScale(subject: ScheduleSubject, dateStr: string): WeekScale | null {
+  if (dateStr < WEEK_SCALE_START || !subject || typeof subject === 'string') return null;
+  const scale = subject.escala_5x2?.[weekMonday(dateStr)];
+  return scale === 'sabado' || scale === 'semana' ? scale : null;
+}
+
+/**
+ * Return the expected Saturday work minutes for a given employee: 360 in a week whose folga is
+ * on a weekday (escala 5x2, needs the date), otherwise their
  * `saturday_minutes` when set, otherwise 360 (08:00–14:00) for the legacy list
  * and 240 (08:00–12:00) for everyone else.
  */
-export function getSaturdayMinutes(subject: ScheduleSubject): number {
+export function getSaturdayMinutes(subject: ScheduleSubject, dateStr?: string): number {
+  if (dateStr && getWeekScale(subject, dateStr) === 'semana') return 360; // 08:00–14:00
   if (subject && typeof subject !== 'string') {
     const minutes = subject.saturday_minutes;
     if (typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0) return minutes;
@@ -417,8 +448,8 @@ export function getSaturdayMinutes(subject: ScheduleSubject): number {
 }
 
 /** Saturday until 14:00 — these get the 13:50 exit reminder instead of the 11:50 one */
-export function hasExtendedSaturday(subject: ScheduleSubject): boolean {
-  return getSaturdayMinutes(subject) > WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES;
+export function hasExtendedSaturday(subject: ScheduleSubject, dateStr?: string): boolean {
+  return getSaturdayMinutes(subject, dateStr) > WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES;
 }
 
 /**
@@ -454,9 +485,14 @@ export const LUNCH_1H_EMPLOYEE_IDS: ReadonlySet<number> = new Set([1, 45, 46, 12
 export const LUNCH_1H_MINUTES = 60;
 export const EXPECTED_DAILY_MINUTES_LUNCH_1H = 540;
 
-/** Almoço de 1h nesse dia: times do João Antonio, Erick Café, Ana Clara e Keliany (e eles mesmos), desde 14/12/2026 */
+/**
+ * Almoço de 1h nesse dia: a escala 5x2 da pessoa na semana decide (getWeekScale); sem escala
+ * lançada, os times do João Antonio, Erick Café, Ana Clara e Keliany (e eles mesmos), desde 14/12/2026
+ */
 export function hasOneHourLunch(subject: ScheduleSubject, dateStr: string): boolean {
   if (dateStr < LUNCH_1H_START || !subject || typeof subject === 'string') return false;
+  const scale = getWeekScale(subject, dateStr);
+  if (scale) return scale === 'semana';
   return (subject.leader_id != null && LUNCH_1H_LEADER_IDS.has(Number(subject.leader_id)))
     || (subject.id != null && LUNCH_1H_EMPLOYEE_IDS.has(Number(subject.id)));
 }
@@ -485,7 +521,7 @@ export function getExpectedMinutes(
 
   if (isSaturday(dateStr)) {
     if (isApprentice) return Math.min(apprenticeMinutes, WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES);
-    return getSaturdayMinutes(employee);
+    return getSaturdayMinutes(employee, dateStr);
   }
 
   // Per-employee day-of-week override (e.g., 9h Mon-Thu, 8h Fri)

@@ -94,7 +94,7 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   let expectedMinutes: number;
   if (isSat) {
     // Saturday: use per-employee schedule (defaults to 240 min / 12:00)
-    expectedMinutes = getSaturdayMinutes(subject);
+    expectedMinutes = getSaturdayMinutes(subject, date);
   } else if (options?.expectedMinutes !== undefined) {
     expectedMinutes = options.expectedMinutes;
   } else if (date) {
@@ -196,6 +196,7 @@ export interface EmployeeScheduleInfo {
   schedule_overrides?: Record<string, number>;
   saturday_minutes?: number | null;
   schedule_type?: string | null;
+  escala_5x2?: Record<string, string> | null;
 }
 
 /**

@@ -2335,6 +2335,8 @@ export interface Employee {
   unit_name?: string | null;           // Card in Unidades / gestor panel (see UNIT_OPTIONS_BY_LEADER)
   saturday_minutes?: number | null;    // 240 = Saturday until 12:00, 360 = until 14:00
   schedule_type?: ScheduleType | null; // 'padrao' | 'loja_sustentavel' | 'sem_almoco'
+  // Escala 5x2 por semana: { segunda-feira YYYY-MM-DD: 'sabado' | 'semana' } (getWeekScale em constants.ts)
+  escala_5x2?: Record<string, string> | null;
   admission_date?: string | null;      // YYYY-MM-DD from Sólides; earlier days aren't working days
   // City for the municipal holidays, set by the RH only for cards with two cities
   // (UNIT_CITIES); everyone else takes their card's city (employeeCity)

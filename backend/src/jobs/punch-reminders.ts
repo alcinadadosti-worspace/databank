@@ -218,7 +218,7 @@ export async function sendSaturdayExitReminders(): Promise<void> {
       if (onVacation.has(emp.id)) continue;
       if (dayOff.has(emp.id)) continue;
       // Skip employees with extended Saturday hours (they get their reminder at 13:50)
-      if (hasExtendedSaturday(emp)) continue;
+      if (hasExtendedSaturday(emp, today)) continue;
       // Loja Sustentável employees exit at 21:00 on Saturday — not covered by this reminder
       if (isLojaSustentavelEmployee(emp)) continue;
       // Skip employees who don't work on Saturdays
@@ -267,7 +267,7 @@ export async function sendSaturdayLateExitReminders(): Promise<void> {
       if (onVacation.has(emp.id)) continue;
       if (dayOff.has(emp.id)) continue;
       // Only employees with extended Saturday hours
-      if (!hasExtendedSaturday(emp)) continue;
+      if (!hasExtendedSaturday(emp, today)) continue;
       // Loja Sustentável exits at 21:00 on Saturday — never the 14:00 reminder either
       if (isLojaSustentavelEmployee(emp)) continue;
       if (emp.works_saturday === false) continue;
