@@ -3,6 +3,7 @@ import { shouldAlert, CalculationResult, calculateDailyHoursForEmployee } from '
 import { WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo } from '../config/constants';
 import * as queries from '../models/queries';
 import { sendEmployeeAlert } from '../slack/bot';
+import { notificationsPaused } from '../services/notification-switch';
 import { env } from '../config/env';
 
 /**
@@ -286,7 +287,8 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
       // Send alert if threshold exceeded (skip if silent sync).
       // no_punch_required employees are off the punch radar: keep saving their
       // record for hours tracking, but never alert them even if Sólides has punches.
-      if (!skipNotifications && !keepDecision && !employee.no_punch_required && !prevRecord?.alert_sent && result && shouldAlert(result.differenceMinutes) && result.classification !== 'normal') {
+      if (!skipNotifications && !keepDecision && !employee.no_punch_required && !prevRecord?.alert_sent && result && shouldAlert(result.differenceMinutes) && result.classification !== 'normal'
+        && !(await notificationsPaused())) {
         const record = await queries.getDailyRecord(employee.id, date);
         if (record && !record.alert_sent) {
           // Only send if Slack is configured AND the employee has a Slack account.

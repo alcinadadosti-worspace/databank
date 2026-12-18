@@ -1,3 +1,4 @@
+import { notificationsPaused } from '../services/notification-switch';
 import { Router, Request, Response } from 'express';
 import * as queries from '../models/queries';
 import {
@@ -181,6 +182,10 @@ router.get('/leader/:leaderId/unadjusted', async (req: Request, res: Response) =
  */
 router.post('/reinforce-alert', async (req: Request, res: Response) => {
   try {
+    if (await notificationsPaused()) {
+      res.status(409).json({ error: 'As notificações do Slack estão desativadas no momento' });
+      return;
+    }
     const { recordIds } = req.body as { recordIds: number[] };
     if (!Array.isArray(recordIds) || recordIds.length === 0) {
       res.status(400).json({ error: 'recordIds array is required' });

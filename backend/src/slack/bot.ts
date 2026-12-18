@@ -3,6 +3,7 @@ import type { WebClient } from '@slack/web-api';
 import { env } from '../config/env';
 import { LATE_JUSTIFICATIONS, OVERTIME_JUSTIFICATIONS, MEDICAL_CERTIFICATE_REASON, todayInSaoPaulo } from '../config/constants';
 import * as queries from '../models/queries';
+import { notificationsPaused } from '../services/notification-switch';
 import { formatMinutes, classificationLabel } from '../services/hours-calculator';
 import {
   CertificateFileError, downloadSlackFile, saveCertificate, countCertificatesForDay,
@@ -84,6 +85,7 @@ export async function sendEmployeeAlert(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employeeSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping employee alert for ${employeeName} — no slack_id`);
@@ -187,6 +189,7 @@ export async function sendReinforceAlert(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employeeSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping reinforce alert for ${employeeName} — no slack_id`);
@@ -273,6 +276,7 @@ export async function sendReinforcePunchAdjustmentAlert(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employee.slack_id || null);
   if (!targetUser) {
     console.log(`[slack] Skipping reinforce ajuste alert for ${employee.name} — no slack_id`);
@@ -350,6 +354,7 @@ export async function sendManagerDailySummary(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(leaderSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping daily summary for ${leaderName} — no slack_id`);
@@ -440,6 +445,7 @@ export async function sendManagerWeeklySummary(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(leaderSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping weekly summary for ${leaderName} — no slack_id`);
@@ -562,6 +568,7 @@ export async function sendPunchReminder(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employeeSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping punch reminder for ${employeeName} — no slack_id`);
@@ -632,6 +639,7 @@ export async function sendJustificationReviewNotification(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employeeSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping justification review notification for ${employeeName} — no slack_id`);
@@ -698,6 +706,7 @@ export async function sendPunchAdjustmentReviewNotification(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employeeSlackId);
   if (!targetUser) {
     console.log(`[slack] Skipping punch adjustment review notification for ${employeeName} — no slack_id`);
@@ -751,6 +760,7 @@ export async function sendNoRecordNotification(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employee.leader_slack_id || null);
   if (!targetUser) {
     console.log(`[slack] Skipping no-record notification for ${employee.name} — leader has no slack_id`);
@@ -889,6 +899,7 @@ export async function sendMissingPunchNotification(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employee.slack_id || null);
   if (!targetUser) {
     console.log(`[slack] Skipping missing punch notification for ${employee.name} — no slack_id`);
@@ -972,6 +983,7 @@ export async function sendLateStartNotification(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employee.slack_id || null);
   if (!targetUser) {
     console.log(`[slack] Skipping late start notification for ${employee.name} — no slack_id`);
@@ -1054,6 +1066,7 @@ export async function sendLatePunchNotification(
 ): Promise<void> {
   const app = getSlackApp();
   if (!app) return;
+  if (await notificationsPaused()) return;
   const targetUser = getTargetUserId(employee.slack_id || null);
   if (!targetUser) {
     console.log(`[slack] Skipping late punch notification for ${employee.name} — no slack_id`);
