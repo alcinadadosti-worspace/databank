@@ -1,7 +1,7 @@
 import { fetchPunches, SolidesPunchRecord } from '../services/solides-api';
 import { shouldAlert, CalculationResult, calculateDailyHoursForEmployee } from '../services/hours-calculator';
-import { WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo, timeInSaoPaulo } from '../config/constants';
-import { shortDayOpenUntil } from '../services/short-day';
+import { ALERTS_FROM, WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo, timeInSaoPaulo } from '../config/constants';
+import { shortDayOpenUntil, singlePeriodEndsDay } from '../services/short-day';
 import * as queries from '../models/queries';
 import { sendEmployeeAlert } from '../slack/bot';
 import { notificationsPaused } from '../services/notification-switch';
@@ -264,7 +264,8 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
         // covers the shorter journey is the whole day. A shorter one may just be the
         // morning, so it waits for the rest instead of alerting "Atraso" at lunch time.
         const coversShortenedDay = minutesOff > 0 && completePairs.length >= 1
-          && totalWorkedMinutes >= expectedMinutes - WORK_SCHEDULE.TOLERANCE_MINUTES;
+          && (totalWorkedMinutes >= expectedMinutes - WORK_SCHEDULE.TOLERANCE_MINUTES
+            || (punches.length === 1 && singlePeriodEndsDay(date, minutesOff, todayInSaoPaulo())));
         if (completePairs.length >= minPairs || coversShortenedDay) {
           const differenceMinutes = totalWorkedMinutes - expectedMinutes;
           let classification: HourClassification;
@@ -287,8 +288,9 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
         const openUntil = shortDayOpenUntil(isLojasSustentavel, isSat);
         const stillOpen = punchCount === 2 && result.classification === 'late' && beforeToday(openUntil);
         if (punchCount % 2 !== 0 || stillOpen) result = null;
-      } else if (result?.classification === 'late' && beforeToday(WEEKDAY_CLOSES_AT)) {
-        // Dia útil: saiu no meio da tarde e pode voltar. O "Atraso" só sai depois do fim do expediente
+      } else if (result?.classification === 'late' && (beforeToday(WEEKDAY_CLOSES_AT)
+        || (date === todayInSaoPaulo() && punches.some(p => p.dateIn && !p.dateOut)))) {
+        // Dia útil: saiu no meio da tarde e pode voltar (ou já voltou e ainda não bateu a saída)
         result = null;
       }
 
@@ -311,7 +313,7 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
       // Send alert if threshold exceeded (skip if silent sync).
       // no_punch_required employees are off the punch radar: keep saving their
       // record for hours tracking, but never alert them even if Sólides has punches.
-      if (!skipNotifications && !keepDecision && !employee.no_punch_required && !prevRecord?.alert_sent && result && shouldAlert(result.differenceMinutes) && result.classification !== 'normal'
+      if (!skipNotifications && date >= ALERTS_FROM && !keepDecision && !employee.no_punch_required && !prevRecord?.alert_sent && result && shouldAlert(result.differenceMinutes) && result.classification !== 'normal'
         && !(await notificationsPaused())) {
         const record = await queries.getDailyRecord(employee.id, date);
         if (record && !record.alert_sent) {

@@ -206,3 +206,29 @@ describe('days still in progress', () => {
     expect((await run(SATURDAY, '20:00', ['08:00', '12:00'], ['12:15', null])).slice(4)).toEqual([null, null, null]);
   });
 });
+
+it('days before ALERTS_FROM never alert, even with notifications on', async () => {
+  const { sendEmployeeAlert } = jest.requireMock('../../slack/bot');
+  fetchMock.mockResolvedValue(fullDay('s1')); // October, late
+  q.getDailyRecordsByDate.mockResolvedValue([]);
+  await syncPunches(DATE);
+  expect(q.getDailyRecord).not.toHaveBeenCalled();
+  expect(sendEmployeeAlert).not.toHaveBeenCalled();
+});
+
+it('a late day from ALERTS_FROM on alerts once', async () => {
+  const { sendEmployeeAlert } = jest.requireMock('../../slack/bot');
+  const { env } = jest.requireActual('../../config/env');
+  const token = env.SLACK_BOT_TOKEN;
+  env.SLACK_BOT_TOKEN = 'xoxb-teste'; // the sender is mocked: nothing leaves
+  try {
+    q.getAllEmployees.mockResolvedValue([{ id: 1, name: 'Ana', solides_employee_id: 's1', slack_id: 'U1' }] as any);
+    fetchMock.mockResolvedValue(fullDay('s1').map(p => ({ ...p, date: '2026-12-28' })));
+    q.getDailyRecordsByDate.mockResolvedValue([]);
+    q.getDailyRecord.mockResolvedValue({ id: 9, alert_sent: 0 } as any);
+    await syncPunches('2026-12-28');
+    expect(sendEmployeeAlert).toHaveBeenCalledTimes(1);
+  } finally {
+    env.SLACK_BOT_TOKEN = token;
+  }
+});

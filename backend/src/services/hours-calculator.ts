@@ -1,5 +1,5 @@
-import { WORK_SCHEDULE, HourClassification, isSaturday, isWorkingDay, isHoliday, getExpectedMinutes, getSaturdayMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, type ScheduleProfile } from '../config/constants';
-import { shortDayWorkedMinutes } from './short-day';
+import { WORK_SCHEDULE, HourClassification, isSaturday, isWorkingDay, isHoliday, getExpectedMinutes, getSaturdayMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo, type ScheduleProfile } from '../config/constants';
+import { shortDayWorkedMinutes, singlePeriodEndsDay } from './short-day';
 
 export interface PunchSet {
   punch1: string | null; // Entry
@@ -136,11 +136,12 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   if (minutesOff > 0 && punches.punch1 && punches.punch2 && !punches.punch3 && !punches.punch4) {
     const totalWorkedMinutes = timeToMinutes(punches.punch2) - timeToMinutes(punches.punch1);
     const differenceMinutes = totalWorkedMinutes - expectedMinutes;
-    if (differenceMinutes < -WORK_SCHEDULE.TOLERANCE_MINUTES) return null;
+    const short = differenceMinutes < -WORK_SCHEDULE.TOLERANCE_MINUTES;
+    if (short && !singlePeriodEndsDay(date, minutesOff, todayInSaoPaulo())) return null;
     return {
       totalWorkedMinutes,
       differenceMinutes,
-      classification: differenceMinutes <= WORK_SCHEDULE.TOLERANCE_MINUTES ? 'normal' : 'overtime',
+      classification: short ? 'late' : differenceMinutes <= WORK_SCHEDULE.TOLERANCE_MINUTES ? 'normal' : 'overtime',
       isComplete: true,
     };
   }

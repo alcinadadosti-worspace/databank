@@ -629,3 +629,6 @@ export type HourClassification = 'normal' | 'late' | 'overtime';
 export const ABSENCE_CLASSIFICATIONS = [
   'folga', 'falta', 'aparelho_danificado', 'atestado_medico', 'outros', 'sem_registro',
 ] as const;
+
+/** Avisos do Slack desligados de 18/12 a 29/12/2026: ao religar, o usuário pediu só de 28/12 em diante */
+export const ALERTS_FROM = '2026-12-28';

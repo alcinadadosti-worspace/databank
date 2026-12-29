@@ -1,6 +1,6 @@
 import * as queries from '../models/queries';
 import { sendManagerWeeklySummary, sendManagerDailySummary, sendNoRecordNotification, sendMissingPunchNotification, sendLateStartNotification, sendLatePunchNotification } from '../slack/bot';
-import { getSundayShiftMinutes, WORK_SCHEDULE, isLojaSustentavelEmployee, isNoLunchEmployee } from '../config/constants';
+import { ALERTS_FROM, getSundayShiftMinutes, WORK_SCHEDULE, isLojaSustentavelEmployee, isNoLunchEmployee } from '../config/constants';
 import { syncPunches } from './sync-punches';
 
 /**
@@ -32,9 +32,6 @@ async function hasFreshPunchData(dates: string[], context: string, allowEmpty = 
   }
   return true;
 }
-
-/** Avisos desligados de 18/12 a 29/12/2026: ao religar, o usuário pediu só de 28/12 em diante (nada anterior nos resumos) */
-export const ALERTS_FROM = '2026-12-28';
 
 /** Classifications the sync computes from complete punches (as opposed to decisions) */
 const COMPUTED_CLASSIFICATIONS = new Set(['normal', 'late', 'overtime']);

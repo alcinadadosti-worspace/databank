@@ -58,6 +58,19 @@ describe('calculateDailyHoursForEmployee minutesOff', () => {
     expect(calculateDailyHoursForEmployee(morning, WEEKDAY, EMP, { minutesOff: 60 })).toBeNull();
   });
 
+  it('4h off on a past day: a single short period is the whole day; today or with 1h off it stays incomplete', () => {
+    const morning = { punch1: '08:00', punch2: '12:00', punch3: null, punch4: null };
+    const team1h = { ...EMP, leader_id: 7 }; // 9h day: 5h expected with 4h off
+    jest.useFakeTimers().setSystemTime(new Date('2027-02-03T15:00:00Z'));
+    try {
+      expect(calculateDailyHoursForEmployee(morning, '2027-02-02', team1h, { minutesOff: 240 })).toMatchObject({ differenceMinutes: -60, classification: 'late' });
+      expect(calculateDailyHoursForEmployee(morning, '2027-02-03', team1h, { minutesOff: 240 })).toBeNull();
+      expect(calculateDailyHoursForEmployee(morning, '2027-02-02', team1h, { minutesOff: 60 })).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('subtracts a partial folga on Saturday too', () => {
     const r = calculateDailyHoursForEmployee({ punch1: '08:00', punch2: '10:00', punch3: null, punch4: null }, '2026-10-10', EMP, { minutesOff: 120 });
     expect(r?.differenceMinutes).toBe(0);

@@ -29,6 +29,14 @@ export function missingShortDayPunches(punch1: Time, punch2: Time, punch3: Time,
 }
 
 /**
+ * Dia já encerrado com folga parcial/atestado de 4h ou mais: um único período é o dia inteiro, mesmo mais curto
+ * que o esperado (08–12 com 4h de folga). Com menos horas abonadas, o mais provável é batida esquecida.
+ */
+export function singlePeriodEndsDay(date: string | undefined, minutesOff: number, today: string): boolean {
+  return minutesOff >= 240 && !!date && date < today;
+}
+
+/**
  * Antes desta hora (São Paulo), um único período curto pode ser só a primeira parte do dia: a pessoa
  * saiu para a pausa. O sync espera em vez de marcar (e avisar) "Atraso" no meio do turno.
  */

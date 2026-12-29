@@ -115,6 +115,7 @@ export async function sendEntryReminders(): Promise<void> {
       if (emp.exemption_days && emp.exemption_days.includes(todayDow)) continue;
       // Imported by the RH before their first day: nothing to remind yet
       if (isBeforeAdmission(emp, today)) continue;
+      if (emp.works_saturday === false && isSaturday(today)) continue;
       // Loja Sustentável employees start at 09:00, not 08:00 — skip standard 07:50 reminder
       if (isLojaSustentavelEmployee(emp)) continue;
 
