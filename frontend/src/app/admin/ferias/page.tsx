@@ -123,6 +123,7 @@ export default function AdminFerias() {
   // Folga state
   const [folgas, setFolgas] = useState<Folga[]>([]);
   const [showFolgaForm, setShowFolgaForm] = useState(false);
+  const [folgaSavedMessage, setFolgaSavedMessage] = useState('');
   const [editingFolgaId, setEditingFolgaId] = useState<number | null>(null);
   const [folgaRangeMode, setFolgaRangeMode] = useState(false);
   const [folgaRangeResult, setFolgaRangeResult] = useState<{ created: number; skipped_dates: { date: string; reason: string }[] } | null>(null);
@@ -363,6 +364,7 @@ export default function AdminFerias() {
     e.preventDefault();
     setSaving(true);
     setError('');
+    setFolgaSavedMessage('');
 
     if (folgaForm.employee_id === 0) {
       setError('Selecione um colaborador');
@@ -382,6 +384,7 @@ export default function AdminFerias() {
           notes: folgaForm.notes || undefined,
         });
         await loadData();
+        setFolgaSavedMessage(`Folga de ${employee?.name ?? 'colaborador'} em ${formatDate(folgaForm.date)} salva.`);
         resetFolgaForm();
       } else if (folgaRangeMode) {
         const result = await createFolgaRange({
@@ -405,6 +408,7 @@ export default function AdminFerias() {
           notes: folgaForm.notes || undefined,
         });
         await loadData();
+        setFolgaSavedMessage(`Folga de ${employee?.name ?? 'colaborador'} em ${formatDate(folgaForm.date)} salva.`);
         resetFolgaForm();
       }
     } catch (err) {
@@ -1209,10 +1213,14 @@ export default function AdminFerias() {
           </div>
 
           <DateRangePicker
-            initialDays={7}
+            initialStart={folgaDateFrom}
+            initialEnd={folgaDateTo}
             allowClear
             onRangeChange={(start, end) => { setFolgaDateFrom(start); setFolgaDateTo(end); }}
           />
+
+          {/* The list opens on the last 7 days: without this, a future folga looks like it wasn't saved */}
+          {folgaSavedMessage && <p className="text-sm text-status-success">{folgaSavedMessage}</p>}
 
           {showFolgaForm && (
             <div className="card p-4">
@@ -1344,7 +1352,7 @@ export default function AdminFerias() {
                           className="input w-full"
                           required
                         />
-                        <p className="text-2xs text-text-muted mt-1">Horas descontadas da jornada (1–7h)</p>
+                        <p className="text-2xs text-text-muted mt-1">Horas descontadas da jornada (1–7h; sábado, 1–5h)</p>
                       </div>
                     )}
                     <div className="sm:col-span-2">

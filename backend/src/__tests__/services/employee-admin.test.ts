@@ -38,9 +38,9 @@ describe('buildPanelEmployee', () => {
     });
   });
 
-  it('defaults: Saturday until 12:00, standard journey, punches as Sólides says', () => {
+  it('defaults: Saturday until 14:00, standard journey, punches as Sólides says', () => {
     const check = buildPanelEmployee({ solides_employee_id: '7187482', leader_id: 12 }, ctx());
-    expect(check.ok && check.input).toMatchObject({ saturday_minutes: 240, works_saturday: true, schedule_type: 'padrao', no_punch_required: false, slack_id: null });
+    expect(check.ok && check.input).toMatchObject({ saturday_minutes: 360, works_saturday: true, schedule_type: 'padrao', no_punch_required: false, slack_id: null });
     const noPunch = buildPanelEmployee({ solides_employee_id: '7187482', leader_id: 12 }, ctx({ roster: [person({ recordsPunch: false })] }));
     expect(noPunch.ok && noPunch.input.no_punch_required).toBe(true);
   });
@@ -107,6 +107,8 @@ describe('buildPanelEmployee', () => {
       .toMatchObject({ ok: false, status: 400 });
     const apprentice = buildPanelEmployee({ solides_employee_id: '7187482', leader_id: 12, journey: 'aprendiz' }, ctx());
     expect(apprentice.ok && apprentice.input).toMatchObject({ works_saturday: false, saturday_minutes: 240 });
+    // Since 28/12/2026 only apprentices can have a Saturday until 12:00
+    expect(buildPanelEmployee({ solides_employee_id: '7187482', leader_id: 12, saturday: 'ate_12' }, ctx())).toMatchObject({ ok: false, status: 400 });
     // Loja Sustentável: Saturday is part of the rotation, never "until 14h" / "off"
     const rotation = buildPanelEmployee({ solides_employee_id: '7187482', leader_id: 12, journey: 'loja_sustentavel', saturday: 'ate_14' }, ctx());
     expect(rotation.ok && rotation.input).toMatchObject({ saturday_minutes: 240, works_saturday: true });
@@ -192,13 +194,14 @@ describe('buildEmployeeTransfer', () => {
   });
 
   it('Saturday: written only when it changes; apprentice and Loja Sustentável rules hold', () => {
-    const until14 = buildEmployeeTransfer({ leader_id: 12, saturday: 'ate_14' }, tctx());
+    const until14 = buildEmployeeTransfer({ leader_id: 12, saturday: 'ate_14' }, tctx({ works_saturday: false }));
     expect(until14.ok && until14.update).toEqual({ leader_id: 12, unit_name: null, works_saturday: true, saturday_minutes: 360 });
     const off = buildEmployeeTransfer({ leader_id: 7, saturday: 'nao_trabalha' }, tctx());
     expect(off.ok && off.update).toEqual({ works_saturday: false, saturday_minutes: 240 });
-    const same = buildEmployeeTransfer({ leader_id: 3, saturday: 'ate_12' }, tctx());
+    const same = buildEmployeeTransfer({ leader_id: 3, saturday: 'ate_14' }, tctx());
     expect(same.ok && same.update).toEqual({ leader_id: 3, unit_name: null });
     expect(buildEmployeeTransfer({ leader_id: 3, saturday: 'ate_14' }, tctx({ is_apprentice: true }))).toMatchObject({ ok: false, status: 400 });
+    expect(buildEmployeeTransfer({ leader_id: 3, saturday: 'ate_12' }, tctx())).toMatchObject({ ok: false, status: 400 });
     expect(buildEmployeeTransfer({ leader_id: 3, saturday: 'sempre' }, tctx())).toMatchObject({ ok: false, status: 400 });
     const rotation = { name: 'Eduarda Pereira Costa Silva', leader_id: 18, schedule_type: 'loja_sustentavel' as const };
     expect(buildEmployeeTransfer({ leader_id: 18, unit_name: 'Loja Palmeira dos Indios', saturday: 'nao_trabalha' }, tctx(rotation)))
@@ -207,7 +210,8 @@ describe('buildEmployeeTransfer', () => {
 
   it('current journey and Saturday come from the fields, else the legacy lists', () => {
     expect(currentSaturday({ name: 'Anny Karoline Andrade Santos', is_apprentice: false, works_saturday: true } as any)).toBe('ate_14');
-    expect(currentSaturday({ name: 'X', is_apprentice: false, works_saturday: true, saturday_minutes: 240 } as any)).toBe('ate_12');
+    expect(currentSaturday({ name: 'X', is_apprentice: false, works_saturday: true, saturday_minutes: 240 } as any)).toBe('ate_14'); // 6h for everyone since 28/12/2026
+    expect(currentSaturday({ name: 'X', is_apprentice: true, works_saturday: true } as any)).toBe('ate_12');
     expect(currentSaturday({ name: 'X', is_apprentice: false, works_saturday: false, saturday_minutes: 360 } as any)).toBe('nao_trabalha');
     expect(currentJourney({ name: 'Eduarda Pereira Costa Silva', is_apprentice: false } as any)).toBe('loja_sustentavel');
     expect(currentJourney({ name: 'X', is_apprentice: true } as any)).toBe('aprendiz');

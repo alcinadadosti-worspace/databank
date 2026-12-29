@@ -43,6 +43,7 @@ export default function ManagerFolgas() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const [savedMessage, setSavedMessage] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [rangeMode, setRangeMode] = useState(false);
@@ -120,6 +121,7 @@ export default function ManagerFolgas() {
     if (!manager) return;
     setSaving(true);
     setError('');
+    setSavedMessage('');
     if (form.employee_id === 0) {
       setError('Selecione um colaborador');
       setSaving(false);
@@ -135,6 +137,7 @@ export default function ManagerFolgas() {
           is_compensation: form.is_compensation,
         });
         await loadData();
+        setSavedMessage(`Folga de ${employees.find(x => x.id === form.employee_id)?.name ?? 'colaborador'} em ${formatDate(form.date)} salva.`);
         resetForm();
       } else if (rangeMode) {
         const result = await createFolgaRange({
@@ -160,6 +163,7 @@ export default function ManagerFolgas() {
           is_compensation: form.is_compensation,
         });
         await loadData();
+        setSavedMessage(`Folga de ${employees.find(x => x.id === form.employee_id)?.name ?? 'colaborador'} em ${formatDate(form.date)} salva.`);
         resetForm();
       }
     } catch (err) {
@@ -274,10 +278,14 @@ export default function ManagerFolgas() {
           </div>
 
           <DateRangePicker
-            initialDays={7}
+            initialStart={dateFrom}
+            initialEnd={dateTo}
             allowClear
             onRangeChange={(start, end) => { setDateFrom(start); setDateTo(end); }}
           />
+
+          {/* The list opens on the last 7 days: without this, a future folga looks like it wasn't saved */}
+          {savedMessage && <p className="text-sm text-status-success">{savedMessage}</p>}
 
           {showForm && (
             <div className="card p-4">
@@ -405,7 +413,7 @@ export default function ManagerFolgas() {
                           className="input w-full"
                           required
                         />
-                        <p className="text-2xs text-text-muted mt-1">Horas descontadas da jornada (1–7h)</p>
+                        <p className="text-2xs text-text-muted mt-1">Horas descontadas da jornada (1–7h; sábado, 1–5h)</p>
                       </div>
                     )}
                     <label className="sm:col-span-2 flex items-center gap-2 text-sm text-text-secondary">

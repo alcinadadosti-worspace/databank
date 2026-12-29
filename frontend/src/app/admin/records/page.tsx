@@ -1,16 +1,20 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import DateRangePicker from '@/components/DateRangePicker';
+import LoadError from '@/components/LoadError';
 import RecordsTable from '@/components/RecordsTable';
 import { getAllRecords, editRecord, type DailyRecord } from '@/lib/api';
 import { exportRecordsToPDF } from '@/lib/pdf-export';
-import { formatDate } from '@/lib/utils';
+import { formatDate, punchColumns } from '@/lib/utils';
 import * as XLSX from 'xlsx';
 
 export default function AdminRecords() {
   const [records, setRecords] = useState<DailyRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const requestSeq = useRef(0);
+  const lastRequest = useRef<{ start: string; end: string } | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null);
 
   // Edit modal state
@@ -108,9 +112,9 @@ export default function AdminRecords() {
         'Data': formatDate(r.date),
         'Dia': saturday ? 'Sabado' : 'Semana',
         'Entrada': r.punch_1 || '-',
-        'Intervalo': saturday ? '-' : (r.punch_2 || '-'),
-        'Retorno': saturday ? '-' : (r.punch_3 || '-'),
-        'Saida': saturday ? (r.punch_2 || '-') : (r.punch_4 || '-'),
+        'Intervalo': punchColumns(r, saturday).intervalo,
+        'Retorno': punchColumns(r, saturday).retorno,
+        'Saida': punchColumns(r, saturday).saida,
         'Classificacao': classificationLabel(r.classification),
         'Diferenca (min)': r.difference_minutes ?? '-',
         'Diferenca': formatMinutes(r.difference_minutes),
@@ -146,15 +150,24 @@ export default function AdminRecords() {
   }
 
   async function loadRecords(start: string, end: string) {
+    const seq = ++requestSeq.current;
+    lastRequest.current = { start, end };
     setLoading(true);
-    setDateRange({ start, end });
+    setLoadError('');
     try {
       const data = await getAllRecords(start, end);
+      if (seq !== requestSeq.current) return; // a newer period was asked meanwhile
       setRecords(data.records);
-    } catch (error) {
-      console.error('Failed to load records:', error);
+      setDateRange({ start, end });
+    } catch (err) {
+      if (seq !== requestSeq.current) return;
+      console.error('Failed to load records:', err);
+      // The previous period's records must not stay (nor be exported) under the new dates
+      setRecords([]);
+      setDateRange(null);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }
 
@@ -183,6 +196,10 @@ export default function AdminRecords() {
 
     try {
       const result = await editRecord(editingRecord.id, {
+        original_punches: {
+          punch_1: editingRecord.punch_1, punch_2: editingRecord.punch_2,
+          punch_3: editingRecord.punch_3, punch_4: editingRecord.punch_4,
+        },
         punch_1: editForm.punch_1 || null,
         punch_2: editForm.punch_2 || null,
         punch_3: editForm.punch_3 || null,
@@ -306,6 +323,10 @@ export default function AdminRecords() {
 
       {loading ? (
         <p className="text-sm text-text-tertiary">Carregando...</p>
+      ) : loadError ? (
+        <LoadError message={loadError} onRetry={() => lastRequest.current && loadRecords(lastRequest.current.start, lastRequest.current.end)} />
+      ) : !dateRange ? (
+        <p className="text-sm text-text-tertiary">Escolha o período acima para carregar os registros.</p>
       ) : (
         <RecordsTable
           records={filteredRecords}

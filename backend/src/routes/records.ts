@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import * as queries from '../models/queries';
-import { recalculateDay } from '../services/day-recalc';
+import { recalculateEditedDay } from '../services/day-recalc';
+import { mergeEditedPunches, punchOrderError } from '../services/punch-edit';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
@@ -143,14 +144,16 @@ router.put('/leader/:leaderId/record/:recordId', requireAuth, async (req: Authen
     }
 
     // Recalculate hours with new punches
-    const punchSet = {
-      punch1: punch_1 || null,
-      punch2: punch_2 || null,
-      punch3: punch_3 || null,
-      punch4: punch_4 || null,
-    };
+    // Only what the person changed on screen (punch-edit.ts)
+    const merged = mergeEditedPunches(existingRecord, { punch_1, punch_2, punch_3, punch_4 }, req.body.original_punches);
+    const orderError = punchOrderError(merged, existingRecord);
+    if (orderError) {
+      res.status(400).json({ error: orderError });
+      return;
+    }
+    const punchSet = { punch1: merged.punch_1, punch2: merged.punch_2, punch3: merged.punch_3, punch4: merged.punch_4 };
 
-    const calcResult = await recalculateDay(punchSet, existingRecord.date, employee);
+    const calcResult = await recalculateEditedDay(punchSet, existingRecord.date, employee, existingRecord.classification);
 
     // Build old values for audit
     const oldValues = {
@@ -164,10 +167,10 @@ router.put('/leader/:leaderId/record/:recordId', requireAuth, async (req: Authen
 
     const updated = await queries.updateDailyRecordPunches(
       recordId,
-      punch_1 || null,
-      punch_2 || null,
-      punch_3 || null,
-      punch_4 || null,
+      merged.punch_1,
+      merged.punch_2,
+      merged.punch_3,
+      merged.punch_4,
       calcResult?.totalWorkedMinutes ?? null,
       calcResult?.differenceMinutes ?? null,
       calcResult?.classification ?? null,
@@ -188,7 +191,7 @@ router.put('/leader/:leaderId/record/:recordId', requireAuth, async (req: Authen
         date: existingRecord.date,
         employeeId: existingRecord.employee_id,
         oldValues,
-        newValues: { punch_1, punch_2, punch_3, punch_4 },
+        newValues: merged,
       })
     );
 
@@ -197,10 +200,7 @@ router.put('/leader/:leaderId/record/:recordId', requireAuth, async (req: Authen
       message: 'Registro atualizado com sucesso',
       record: {
         id: recordId,
-        punch_1: punch_1 || null,
-        punch_2: punch_2 || null,
-        punch_3: punch_3 || null,
-        punch_4: punch_4 || null,
+        ...merged,
         total_worked_minutes: calcResult?.totalWorkedMinutes ?? null,
         difference_minutes: calcResult?.differenceMinutes ?? null,
         classification: calcResult?.classification ?? null,
@@ -263,17 +263,20 @@ router.put('/leader/:leaderId/employee/:employeeId/day/:date', requireAuth, asyn
       return;
     }
 
-    const punchSet = {
-      punch1: punch_1 || null,
-      punch2: punch_2 || null,
-      punch3: punch_3 || null,
-      punch4: punch_4 || null,
-    };
-
-    const calcResult = await recalculateDay(punchSet, date, employee);
-
-    // Existing record (if any) for the audit trail
+    // Existing record (if any): what the sync already brought stays, and the audit trail keeps it
     const existingRecord = await queries.getDailyRecord(employeeId, date);
+
+    // Only what the person changed on screen (punch-edit.ts)
+    const merged = mergeEditedPunches(existingRecord, { punch_1, punch_2, punch_3, punch_4 }, req.body.original_punches);
+    const orderError = punchOrderError(merged, existingRecord);
+    if (orderError) {
+      res.status(400).json({ error: orderError });
+      return;
+    }
+    const punchSet = { punch1: merged.punch_1, punch2: merged.punch_2, punch3: merged.punch_3, punch4: merged.punch_4 };
+
+    const calcResult = await recalculateEditedDay(punchSet, date, employee, existingRecord?.classification);
+
     const oldValues = {
       punch_1: existingRecord?.punch_1 ?? null,
       punch_2: existingRecord?.punch_2 ?? null,
@@ -286,10 +289,10 @@ router.put('/leader/:leaderId/employee/:employeeId/day/:date', requireAuth, asyn
     const recordId = await queries.upsertManualDailyRecord(
       employeeId,
       date,
-      punch_1 || null,
-      punch_2 || null,
-      punch_3 || null,
-      punch_4 || null,
+      merged.punch_1,
+      merged.punch_2,
+      merged.punch_3,
+      merged.punch_4,
       calcResult?.totalWorkedMinutes ?? null,
       calcResult?.differenceMinutes ?? null,
       calcResult?.classification ?? null,
@@ -306,7 +309,7 @@ router.put('/leader/:leaderId/employee/:employeeId/day/:date', requireAuth, asyn
         employeeId,
         createdRecord: !existingRecord,
         oldValues,
-        newValues: { punch_1, punch_2, punch_3, punch_4 },
+        newValues: merged,
       })
     );
 
@@ -315,10 +318,7 @@ router.put('/leader/:leaderId/employee/:employeeId/day/:date', requireAuth, asyn
       message: existingRecord ? 'Registro atualizado com sucesso' : 'Registro criado com sucesso',
       record: {
         id: recordId,
-        punch_1: punch_1 || null,
-        punch_2: punch_2 || null,
-        punch_3: punch_3 || null,
-        punch_4: punch_4 || null,
+        ...merged,
         total_worked_minutes: calcResult?.totalWorkedMinutes ?? null,
         difference_minutes: calcResult?.differenceMinutes ?? null,
         classification: calcResult?.classification ?? null,

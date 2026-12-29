@@ -1,6 +1,7 @@
 import { fetchPunches, SolidesPunchRecord } from '../services/solides-api';
 import { shouldAlert, CalculationResult, calculateDailyHoursForEmployee } from '../services/hours-calculator';
-import { WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo } from '../config/constants';
+import { WORK_SCHEDULE, HourClassification, isSaturday, getExpectedMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, todayInSaoPaulo, timeInSaoPaulo } from '../config/constants';
+import { shortDayOpenUntil } from '../services/short-day';
 import * as queries from '../models/queries';
 import { sendEmployeeAlert } from '../slack/bot';
 import { notificationsPaused } from '../services/notification-switch';
@@ -30,6 +31,8 @@ export interface SyncOptions {
  * them with the computed late/overtime/normal; new punches from Sólides (e.g. RH
  * fixed the missing one) do get recalculated.
  */
+/** Fim do expediente em dia útil (jornada até 18:00) */
+const WEEKDAY_CLOSES_AT = '18:00';
 const DECISION_CLASSIFICATIONS = new Set([
   'ajuste', 'folga', 'falta', 'aparelho_danificado', 'atestado_medico', 'outros', 'ferias',
 ]);
@@ -111,6 +114,7 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
     // Get folgas and RH atestados for today (fetched once, used per employee)
     const onFolga = await queries.getEmployeesOnFolga(today);
     const onLeave = await queries.getMedicalLeaveCoverage(today);
+    const onVacation = await queries.getEmployeesOnVacation(today);
 
     // Existing records for the day — needed to preserve manually corrected punches
     const existingRecords = await queries.getDailyRecordsByDate(today);
@@ -196,6 +200,13 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
         continue;
       }
 
+      // On vacation — save punches but classify as férias, no alerts (same order as recalculateDay)
+      if (onVacation.has(employee.id)) {
+        if (await upsertIfChanged(prevRecord, employee.id, date, punch1, punch2, punch3, punch4, null, null, 'ferias')) changed++;
+        processed++;
+        continue;
+      }
+
       // Whole-day atestado lançado pelo RH — save punches but classify as atestado, no alerts
       const leave = onLeave.get(employee.id);
       if (leave?.fullDay) {
@@ -266,6 +277,19 @@ export async function syncPunches(targetDate?: string, options?: SyncOptions): P
           }
           result = { totalWorkedMinutes, differenceMinutes, classification, isComplete: true };
         }
+      }
+
+      // Dia de turno direto (1 par basta): uma batida sem par é uma saída que falta, e um único período
+      // curto, hoje, pode ser só a parte antes da pausa — sem isso saía "Atraso" ao meio-dia de sábado
+      const beforeToday = (time: string) => date === todayInSaoPaulo() && timeInSaoPaulo() < time;
+      if (result && minPairs === 1) {
+        const punchCount = [punch1, punch2, punch3, punch4].filter(Boolean).length;
+        const openUntil = shortDayOpenUntil(isLojasSustentavel, isSat);
+        const stillOpen = punchCount === 2 && result.classification === 'late' && beforeToday(openUntil);
+        if (punchCount % 2 !== 0 || stillOpen) result = null;
+      } else if (result?.classification === 'late' && beforeToday(WEEKDAY_CLOSES_AT)) {
+        // Dia útil: saiu no meio da tarde e pode voltar. O "Atraso" só sai depois do fim do expediente
+        result = null;
       }
 
       // null keeps the stored value (upsertDailyRecord never overwrites with null,

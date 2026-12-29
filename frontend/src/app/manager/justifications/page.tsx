@@ -7,6 +7,7 @@ import {
   type JustificationFull, type UnjustifiedRecord,
 } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
+import LoadError from '@/components/LoadError';
 import { useManagerAuth } from '../ManagerAuthContext';
 import { useMedicalCertificates, certificateKey, CertificateButton } from '@/components/MedicalCertificates';
 
@@ -62,9 +63,11 @@ export default function ManagerJustifications() {
   const justificationDates = useMemo(() => justifications.map(j => j.date).filter(Boolean), [justifications]);
   const { byDay: certificates } = useMedicalCertificates(manager ? 'manager' : undefined, justificationDates);
 
+  const [loadError, setLoadError] = useState('');
   const loadAll = useCallback(async () => {
     if (!manager) return;
     setLoadingPending(true);
+    setLoadError('');
     setLoadingUnjustified(true);
     try {
       const [pData, uData] = await Promise.all([
@@ -73,8 +76,11 @@ export default function ManagerJustifications() {
       ]);
       setJustifications(pData.justifications);
       setUnjustified(uData.records);
-    } catch (error) {
-      console.error('Failed to load justifications:', error);
+    } catch (err) {
+      console.error('Failed to load justifications:', err);
+      setJustifications([]);
+      setUnjustified([]);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
       setLoadingPending(false);
       setLoadingUnjustified(false);
@@ -98,7 +104,7 @@ export default function ManagerJustifications() {
       await approveJustification(id, manager.name, comment);
       setJustifications(prev => prev.filter(j => j.id !== id));
       setComments(prev => { const u = { ...prev }; delete u[id]; return u; });
-    } catch { setErrors(prev => ({ ...prev, [id]: 'Erro ao aprovar' })); }
+    } catch (err) { setErrors(prev => ({ ...prev, [id]: (err as Error).message || 'Erro ao aprovar' })); }
     finally { setActionLoading(null); }
   }
 
@@ -111,7 +117,7 @@ export default function ManagerJustifications() {
       await rejectJustification(id, manager.name, comment);
       setJustifications(prev => prev.filter(j => j.id !== id));
       setComments(prev => { const u = { ...prev }; delete u[id]; return u; });
-    } catch { setErrors(prev => ({ ...prev, [id]: 'Erro ao reprovar' })); }
+    } catch (err) { setErrors(prev => ({ ...prev, [id]: (err as Error).message || 'Erro ao reprovar' })); }
     finally { setActionLoading(null); }
   }
 
@@ -133,8 +139,8 @@ export default function ManagerJustifications() {
       await forceReviewRecord(rec.daily_record_id, action, manager.name, comment, rec.employee_id, rec.type);
       setUnjustified(prev => prev.filter(r => r.daily_record_id !== rec.daily_record_id));
       setUComments(prev => { const u = { ...prev }; delete u[rec.daily_record_id]; return u; });
-    } catch {
-      setUErrors(prev => ({ ...prev, [rec.daily_record_id]: `Erro ao ${action === 'approve' ? 'aprovar' : 'reprovar'}` }));
+    } catch (err) {
+      setUErrors(prev => ({ ...prev, [rec.daily_record_id]: (err as Error).message || `Erro ao ${action === 'approve' ? 'aprovar' : 'reprovar'}` }));
     } finally {
       setUActionLoading(null);
     }
@@ -145,8 +151,9 @@ export default function ManagerJustifications() {
     try {
       await reinforceAlert([recordId]);
       setReinforced(prev => new Set(prev).add(recordId));
-    } catch {
-      // silent — user can retry
+    } catch (err) {
+      // e.g. notifications paused: say so, otherwise it looks like the alert went out
+      setUErrors(prev => ({ ...prev, [recordId]: (err as Error).message || 'Erro ao enviar o alerta' }));
     } finally {
       setReinforcing(prev => { const s = new Set(prev); s.delete(recordId); return s; });
     }
@@ -181,6 +188,8 @@ export default function ManagerJustifications() {
 
         {loadingPending ? (
           <p className="text-sm text-text-tertiary">Carregando...</p>
+        ) : loadError ? (
+          <LoadError message={loadError} onRetry={loadAll} />
         ) : justifications.length === 0 ? (
           <div className="card text-center py-8">
             <p className="text-text-tertiary text-sm">Nenhuma justificativa pendente</p>
@@ -269,7 +278,7 @@ export default function ManagerJustifications() {
         </h3>
         <p className="text-xs text-text-tertiary -mt-2">Últimos 30 dias · colaboradores que ainda não justificaram</p>
 
-        {loadingUnjustified ? (
+        {loadError ? null : loadingUnjustified ? (
           <p className="text-sm text-text-tertiary">Carregando...</p>
         ) : unjustified.length === 0 ? (
           <div className="card text-center py-8">

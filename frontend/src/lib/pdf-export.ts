@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { formatDate, adjustmentTypeLabel } from './utils';
+import { formatDate, adjustmentTypeLabel, punchColumns } from './utils';
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -45,6 +45,10 @@ interface PunchAdjustmentForPDF {
   corrected_punch_2?: string | null;
   corrected_punch_3?: string | null;
   corrected_punch_4?: string | null;
+  current_punch_1?: string | null;
+  current_punch_2?: string | null;
+  current_punch_3?: string | null;
+  current_punch_4?: string | null;
   reviewed_by?: string;
   manager_comment?: string | null;
 }
@@ -70,6 +74,7 @@ function classificationLabel(classification: string | null): string {
     case 'ajuste': return 'Ajuste';
     case 'folga': return 'Folga';
     case 'falta': return 'Falta';
+    case 'ferias': return 'Férias';
     case 'aparelho_danificado': return 'Ap.Danif.';
     case 'atestado_medico': return 'Atestado';
     case 'outros': return 'Outros';
@@ -172,9 +177,9 @@ export function exportRecordsToPDF(
       ...(showLeader ? [r.leader_name || '-'] : []),
       formatDate(r.date) + (saturday ? ' (Sab)' : ''),
       r.punch_1 || '-',
-      saturday ? '-' : (r.punch_2 || '-'),
-      saturday ? '-' : (r.punch_3 || '-'),
-      saturday ? (r.punch_2 || '-') : (r.punch_4 || '-'),
+      punchColumns(r, saturday).intervalo,
+      punchColumns(r, saturday).retorno,
+      punchColumns(r, saturday).saida,
       classificationLabel(r.classification),
       formatMinutes(r.difference_minutes),
       justification,
@@ -260,7 +265,7 @@ export function exportJustificationsToPDF(
       j.employee_name,
       formatDate(j.date),
       j.punch_1 || '-',
-      saturday ? (j.punch_2 || '-') : (j.punch_4 || '-'),
+      punchColumns(j, saturday).saida,
       classificationLabel(j.classification || null),
       formatMinutes(j.difference_minutes),
       j.reason,
@@ -332,10 +337,10 @@ export function exportPunchAdjustmentsToPDF(
     a.employee_name,
     formatDate(a.date),
     adjustmentTypeLabel(a.type, true),
-    a.corrected_punch_1 || '-',
-    a.corrected_punch_2 || '-',
-    a.corrected_punch_3 || '-',
-    a.corrected_punch_4 || '-',
+    a.corrected_punch_1 || a.current_punch_1 || '-',
+    a.corrected_punch_2 || a.current_punch_2 || '-',
+    a.corrected_punch_3 || a.current_punch_3 || '-',
+    a.corrected_punch_4 || a.current_punch_4 || '-',
     a.reason,
     a.status === 'approved' ? 'Aprovado' : a.status === 'rejected' ? 'Rejeitado' : 'Pendente',
     a.reviewed_by || '-',

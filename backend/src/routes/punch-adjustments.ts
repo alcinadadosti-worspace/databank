@@ -7,9 +7,27 @@ import {
   punchAdjustmentRejectionSchema
 } from '../middleware/validation';
 import { sendReinforcePunchAdjustmentAlert, sendPunchAdjustmentReviewNotification } from '../slack/bot';
-import { recalculateDay } from '../services/day-recalc';
+import { recalculateEditedDay } from '../services/day-recalc';
+import { mergeEditedPunches, punchOrderError, type DayPunches } from '../services/punch-edit';
+import { timeSchema } from '../middleware/validation';
 
 const router = Router();
+
+/**
+ * The day's punches after an approval. The page sends the 4 fields plus the ones it had loaded, so an
+ * emptied field is really cleared; without original_punches (older page) an empty field keeps the stored one.
+ */
+function correctedPunches(current: Partial<DayPunches> | null | undefined, body: any): DayPunches {
+  const sent = {
+    punch_1: body.corrected_punch_1 || null, punch_2: body.corrected_punch_2 || null,
+    punch_3: body.corrected_punch_3 || null, punch_4: body.corrected_punch_4 || null,
+  };
+  if (body.original_punches) return mergeEditedPunches(current, sent, body.original_punches);
+  return {
+    punch_1: sent.punch_1 ?? current?.punch_1 ?? null, punch_2: sent.punch_2 ?? current?.punch_2 ?? null,
+    punch_3: sent.punch_3 ?? current?.punch_3 ?? null, punch_4: sent.punch_4 ?? current?.punch_4 ?? null,
+  };
+}
 
 /** GET /api/punch-adjustments/reviewed - Get all reviewed punch adjustments (for admin) */
 router.get('/reviewed', async (req: Request, res: Response) => {
@@ -62,18 +80,25 @@ router.post('/:id/approve', validateBody(punchAdjustmentApprovalSchema), async (
     // adjustment is still pending and the gestor can simply approve again
     const record = await queries.getDailyRecordById(adjustment.daily_record_id);
     const employee = await queries.getEmployeeById(adjustment.employee_id);
-    const newPunches = {
-      punch_1: corrected_punch_1 || record?.punch_1 || null,
-      punch_2: corrected_punch_2 || record?.punch_2 || null,
-      punch_3: corrected_punch_3 || record?.punch_3 || null,
-      punch_4: corrected_punch_4 || record?.punch_4 || null,
-    };
+    const newPunches = correctedPunches(record, req.body);
+    const orderError = punchOrderError(newPunches, record);
+    if (orderError) {
+      res.status(400).json({ error: orderError });
+      return;
+    }
     if (record) {
-      const result = await recalculateDay(
+      const result = await recalculateEditedDay(
         { punch1: newPunches.punch_1, punch2: newPunches.punch_2, punch3: newPunches.punch_3, punch4: newPunches.punch_4 },
         record.date,
-        employee ?? { id: adjustment.employee_id }
+        employee ?? { id: adjustment.employee_id },
+        record.classification
       );
+      // Approving takes the day off the gestor's lists: it can't leave punches missing
+      if (result.classification === 'ajuste') {
+        const missing = queries.computeMissingPunchesForRecord({ date: record.date, ...newPunches }, employee ?? { name: '' });
+        res.status(400).json({ error: `Ainda falta: ${missing.join(', ')}. Preencha para aprovar.` });
+        return;
+      }
       // ✎ in RH's Registros: why the punches differ from Sólides
       const note = `Pedido do colaborador: ${adjustment.reason}${comment ? ` · Gestor: ${comment}` : ''}`;
       await queries.updateDailyRecordPunches(
@@ -277,11 +302,46 @@ router.post('/record/:recordId/force-review', async (req: Request, res: Response
         res.status(400).json({ error: 'Informe pelo menos um horário corrigido para aprovar' });
         return;
       }
+      if (![corrected_punch_1, corrected_punch_2, corrected_punch_3, corrected_punch_4].every(p => !p || timeSchema.safeParse(p).success)) {
+        res.status(400).json({ error: 'Horário inválido. Use HH:MM' });
+        return;
+      }
+    }
+    const newPunches = correctedPunches(gate.record, req.body);
+    const orderError = action === 'approve' ? punchOrderError(newPunches, gate.record) : null;
+    if (orderError) {
+      res.status(400).json({ error: orderError });
+      return;
     }
 
     const employee = await queries.getEmployeeById(gate.record.employee_id);
     // Same rule as the gestor's list (a Saturday has 2 punches, not 4)
     const missing = queries.computeMissingPunchesForRecord(gate.record, employee ?? { name: '' });
+
+    // Punches first, decision after: if this fails, the day is still on the list to try again
+    if (action === 'approve') {
+      const result = await recalculateEditedDay(
+        { punch1: newPunches.punch_1, punch2: newPunches.punch_2, punch3: newPunches.punch_3, punch4: newPunches.punch_4 },
+        gate.record.date,
+        employee ?? { id: gate.record.employee_id },
+        gate.record.classification
+      );
+      // Approving takes the day off the gestor's lists: it can't leave punches missing
+      if (result.classification === 'ajuste') {
+        const stillMissing = queries.computeMissingPunchesForRecord({ date: gate.record.date, ...newPunches }, employee ?? { name: '' });
+        res.status(400).json({ error: `Ainda falta: ${stillMissing.join(', ')}. Preencha para aprovar.` });
+        return;
+      }
+
+      await queries.updateDailyRecordPunches(
+        gate.record.id,
+        newPunches.punch_1, newPunches.punch_2, newPunches.punch_3, newPunches.punch_4,
+        result.totalWorkedMinutes,
+        result.differenceMinutes,
+        result.classification,
+        queries.buildManualEdit(`Revisado pelo gestor sem pedido do colaborador: ${comment}`, reviewedBy || 'gestor', gate.record)
+      );
+    }
 
     const { adjustmentId } = await queries.forcePunchAdjustment({
       recordId,
@@ -297,30 +357,6 @@ router.post('/record/:recordId/force-review', async (req: Request, res: Response
         punch_4: corrected_punch_4 ?? null,
       } : undefined,
     });
-
-    const newPunches = {
-      punch_1: corrected_punch_1 ?? gate.record.punch_1 ?? null,
-      punch_2: corrected_punch_2 ?? gate.record.punch_2 ?? null,
-      punch_3: corrected_punch_3 ?? gate.record.punch_3 ?? null,
-      punch_4: corrected_punch_4 ?? gate.record.punch_4 ?? null,
-    };
-
-    if (action === 'approve') {
-      const result = await recalculateDay(
-        { punch1: newPunches.punch_1, punch2: newPunches.punch_2, punch3: newPunches.punch_3, punch4: newPunches.punch_4 },
-        gate.record.date,
-        employee ?? { id: gate.record.employee_id }
-      );
-
-      await queries.updateDailyRecordPunches(
-        gate.record.id,
-        newPunches.punch_1, newPunches.punch_2, newPunches.punch_3, newPunches.punch_4,
-        result.totalWorkedMinutes,
-        result.differenceMinutes,
-        result.classification,
-        queries.buildManualEdit(`Revisado pelo gestor sem pedido do colaborador: ${comment}`, reviewedBy || 'gestor', gate.record)
-      );
-    }
 
     await queries.logAudit(
       action === 'approve' ? 'PUNCH_ADJUSTMENT_FORCE_APPROVED' : 'PUNCH_ADJUSTMENT_FORCE_REJECTED',

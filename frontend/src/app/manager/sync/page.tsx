@@ -19,9 +19,11 @@ export default function ManagerSync() {
   useEffect(() => {
     if (!jobId) return;
 
+    let failures = 0;
     async function pollStatus() {
       try {
         const data = await getManagerSyncStatus(jobId!);
+        failures = 0;
         setStatus(data);
 
         if (data.status === 'completed' || data.status === 'error') {
@@ -34,6 +36,15 @@ export default function ManagerSync() {
         }
       } catch (err) {
         console.error('Failed to get status:', err);
+        // The job lives in the server's memory: after a restart it no longer exists and would poll forever
+        if (++failures >= 5) {
+          if (pollingRef.current) {
+            clearInterval(pollingRef.current);
+            pollingRef.current = null;
+          }
+          setLoading(false);
+          setError('A sincronização foi interrompida (o servidor pode ter reiniciado). Rode de novo.');
+        }
       }
     }
 

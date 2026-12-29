@@ -1,7 +1,7 @@
 import { App, LogLevel, type UploadedFile } from '@slack/bolt';
 import type { WebClient } from '@slack/web-api';
 import { env } from '../config/env';
-import { LATE_JUSTIFICATIONS, OVERTIME_JUSTIFICATIONS, MEDICAL_CERTIFICATE_REASON, todayInSaoPaulo } from '../config/constants';
+import { LATE_JUSTIFICATIONS, OVERTIME_JUSTIFICATIONS, MEDICAL_CERTIFICATE_REASON, todayInSaoPaulo, getFolgaDayHours } from '../config/constants';
 import * as queries from '../models/queries';
 import { notificationsPaused } from '../services/notification-switch';
 import { formatMinutes, classificationLabel } from '../services/hours-calculator';
@@ -339,6 +339,19 @@ export async function sendReinforcePunchAdjustmentAlert(
   }
 }
 
+/** Slack refuses a section over 3,000 characters (and the whole message with it): split the lines in as many as needed */
+export function summarySections(lines: string[], maxChars = 2900) {
+  const texts: string[] = [];
+  for (const line of lines) {
+    const last = texts.length - 1;
+    if (last >= 0 && texts[last].length + 1 + line.length <= maxChars) texts[last] += `\n${line}`;
+    else texts.push(line.slice(0, maxChars));
+  }
+  return texts
+    .filter(t => t.trim() !== '')
+    .map(text => ({ type: 'section' as const, text: { type: 'mrkdwn' as const, text } }));
+}
+
 // ─── Send Daily Manager Summary ────────────────────────────────
 
 export async function sendManagerDailySummary(
@@ -371,7 +384,9 @@ export async function sendManagerDailySummary(
     const emoji = r.classification === 'late' ? ':red_circle:' : ':large_blue_circle:';
     const label = classificationLabel(r.classification);
     const mins = formatMinutes(Math.abs(r.difference_minutes));
-    const justif = r.justification_reason ? ` | _${r.justification_reason}_` : ' | _Sem justificativa_';
+    const reason = r.justification_reason && r.justification_reason.length > 150
+      ? `${r.justification_reason.slice(0, 150)}…` : r.justification_reason;
+    const justif = reason ? ` | _${reason}_` : ' | _Sem justificativa_';
     return `${emoji} *${r.employee_name}* — ${label}: ${mins}${justif}`;
   });
 
@@ -386,18 +401,12 @@ export async function sendManagerDailySummary(
         emoji: true,
       },
     },
-    {
-      type: 'section' as const,
-      text: {
-        type: 'mrkdwn' as const,
-        text: [
-          `*Gestor:* ${leaderName}`,
-          `*Total de alertas:* ${alertRecords.length}`,
-          '',
-          ...lines,
-        ].join('\n'),
-      },
-    },
+    ...summarySections([
+      `*Gestor:* ${leaderName}`,
+      `*Total de alertas:* ${alertRecords.length}`,
+      '',
+      ...lines,
+    ]),
     {
       type: 'actions' as const,
       elements: [
@@ -454,7 +463,7 @@ export async function sendManagerWeeklySummary(
 
   // Filter only records with alerts (late/overtime with >= 11 min difference)
   const alertRecords = records.filter(
-    r => r.classification !== 'normal' && Math.abs(r.difference_minutes) >= 11
+    r => (r.classification === 'late' || r.classification === 'overtime') && Math.abs(r.difference_minutes) >= 11
   );
 
   if (alertRecords.length === 0) {
@@ -506,21 +515,15 @@ export async function sendManagerWeeklySummary(
         emoji: true,
       },
     },
-    {
-      type: 'section' as const,
-      text: {
-        type: 'mrkdwn' as const,
-        text: [
-          `*Gestor:* ${leaderName}`,
-          `*Colaboradores com alertas:* ${byEmployee.size}`,
-          `*Total de ocorrencias:* ${alertRecords.length}`,
-          '',
-          '---',
-          '',
-          ...employeeSummaries,
-        ].join('\n'),
-      },
-    },
+    ...summarySections([
+      `*Gestor:* ${leaderName}`,
+      `*Colaboradores com alertas:* ${byEmployee.size}`,
+      `*Total de ocorrencias:* ${alertRecords.length}`,
+      '',
+      '---',
+      '',
+      ...employeeSummaries,
+    ]),
     {
       type: 'actions' as const,
       elements: [
@@ -1782,9 +1785,8 @@ function registerInteractions(app: App): void {
       const alreadyHasFolga = (await queries.getEmployeesOnFolga(date)).has(employee_id);
       if (employee && !alreadyHasFolga) {
         const clicker = await queries.getLeaderBySlackId((body as any).user?.id ?? '');
-        const isSaturday = new Date(date + 'T12:00:00Z').getUTCDay() === 6;
         await queries.insertFolga(
-          employee_id, employee.leader_id, date, 'integral', isSaturday ? 4 : 8,
+          employee_id, employee.leader_id, date, 'integral', getFolgaDayHours(date),
           'Registrada pelo gestor no Slack (dia sem registro de ponto)',
           clicker?.name ?? 'Gestor (Slack)'
         );
@@ -2155,7 +2157,9 @@ function registerInteractions(app: App): void {
 
       const reason = view.state.values.adjustment_reason_block.adjustment_reason_input.value || '';
 
-      if (reason.trim()) {
+      // Old DM or modal opened twice: the day already has a request waiting, or was already settled
+      const alreadyHandled = await queries.isAdjustmentAlreadyHandled(daily_record_id);
+      if (reason.trim() && !alreadyHandled) {
         // Create punch adjustment request
         await queries.insertPunchAdjustmentRequest({
           daily_record_id,
@@ -2198,14 +2202,16 @@ function registerInteractions(app: App): void {
         await client.chat.update({
           channel: channel_id,
           ts: message_ts,
-          text: `Ajuste solicitado para ${date}`,
+          text: alreadyHandled ? `Ajuste de ${date} já enviado ou revisado` : `Ajuste solicitado para ${date}`,
           blocks: [
             {
               type: 'section',
               text: {
                 type: 'mrkdwn',
                 text: [
-                  `:white_check_mark: *Solicitação de ajuste enviada!*`,
+                  alreadyHandled
+                    ? ':information_source: *Este dia já tinha um pedido de ajuste ou já foi revisado. Nada novo foi enviado.*'
+                    : ':white_check_mark: *Solicitação de ajuste enviada!*',
                   '',
                   `*Colaborador:* ${employee_name}`,
                   `*Data:* ${date}`,
@@ -2225,7 +2231,7 @@ function registerInteractions(app: App): void {
         });
       }
 
-      console.log(`[slack] Punch adjustment requested by ${employee_name} for ${date}`);
+      if (!alreadyHandled) console.log(`[slack] Punch adjustment requested by ${employee_name} for ${date}`);
     } catch (error) {
       console.error('[slack] Error handling punch adjustment modal:', error);
     }

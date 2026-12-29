@@ -1,9 +1,22 @@
 import { Router, Request, Response } from 'express';
 import * as queries from '../models/queries';
 import { refreshStoredDaysSafe } from '../services/day-recalc';
-import { folgaBlockedReason, FOLGA_DAY_RULES, FOLGA_RULE_SKIP_REASON } from '../config/constants';
+import {
+  folgaBlockedReason, getExpectedMinutes, getFolgaDayHours, getLojaSustentavelExpectedMinutes, isLojaSustentavelEmployee, FOLGA_DAY_RULES, FOLGA_RULE_SKIP_REASON } from '../config/constants';
 
 const router = Router();
+
+/**
+ * Whether a partial folga of `hours` would cover the person's whole day (e.g. 4h for an apprentice who
+ * works 4h): that's an integral folga — as a partial one the expected day became 0 and any punch, overtime.
+ */
+function coversWholeDay(employee: NonNullable<Awaited<ReturnType<typeof queries.getEmployeeById>>>, date: string, hours: number): boolean {
+  const expected = isLojaSustentavelEmployee(employee)
+    ? getLojaSustentavelExpectedMinutes(date)
+    : getExpectedMinutes(date, employee.is_apprentice === true, employee.expected_daily_minutes || 240, employee, employee.schedule_overrides);
+  return expected > 0 && hours * 60 >= expected;
+}
+const WHOLE_DAY_ERROR = 'Essas horas cobrem a jornada inteira da pessoa nesse dia: lance como folga integral.';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -117,7 +130,7 @@ router.post('/range', async (req: Request, res: Response) => {
 
     const employee = await queries.getEmployeeById(employee_id);
     if (!employee) {
-      res.status(404).json({ error: 'Employee not found' });
+      res.status(404).json({ error: 'Colaborador não encontrado' });
       return;
     }
 
@@ -141,8 +154,8 @@ router.post('/range', async (req: Request, res: Response) => {
         continue;
       }
 
-      // Skip Sundays and holidays
-      const working = await queries.isWorkingDayAsync(date);
+      // Skip the days this person doesn't work (Loja Sustentável and sunday_shifts work on Sundays)
+      const working = await queries.isWorkingDayForEmployee(date, employee);
       if (!working) {
         skipped.push({ date, reason: 'dia não útil' });
         continue;
@@ -150,10 +163,10 @@ router.post('/range', async (req: Request, res: Response) => {
 
       // Validate hours_off per day (Saturday vs weekday)
       const isSaturday = new Date(date + 'T12:00:00Z').getUTCDay() === 6;
-      const maxHoursOff = isSaturday ? 4 : 8;
+      const maxHoursOff = getFolgaDayHours(date);
       const resolvedHoursOff = type === 'integral' ? maxHoursOff : (typeof hours_off === 'number' ? hours_off : 0);
 
-      if (type === 'partial' && (resolvedHoursOff < 1 || resolvedHoursOff >= maxHoursOff)) {
+      if (type === 'partial' && (resolvedHoursOff < 1 || resolvedHoursOff >= maxHoursOff || coversWholeDay(employee, date, resolvedHoursOff))) {
         skipped.push({ date, reason: `horas inválidas para ${isSaturday ? 'sábado' : 'dia útil'}` });
         continue;
       }
@@ -223,14 +236,13 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     // Determine and validate hours_off
-    const isSaturday = new Date(date + 'T12:00:00Z').getUTCDay() === 6;
-    const maxHoursOff = isSaturday ? 4 : 8;
+    const maxHoursOff = getFolgaDayHours(date);
 
     const resolvedHoursOff = type === 'integral' ? maxHoursOff : (typeof hours_off === 'number' ? hours_off : 0);
 
     if (type === 'partial' && (resolvedHoursOff < 1 || resolvedHoursOff >= maxHoursOff)) {
       res.status(400).json({
-        error: `hours_off must be between 1 and ${maxHoursOff - 1} for partial folga on this day`,
+        error: `Nesse dia a folga parcial vai de 1h a ${maxHoursOff - 1}h`,
       });
       return;
     }
@@ -238,21 +250,26 @@ router.post('/', async (req: Request, res: Response) => {
     // Verify employee exists
     const employee = await queries.getEmployeeById(employee_id);
     if (!employee) {
-      res.status(404).json({ error: 'Employee not found' });
+      res.status(404).json({ error: 'Colaborador não encontrado' });
+      return;
+    }
+
+    if (type === 'partial' && coversWholeDay(employee, date, resolvedHoursOff)) {
+      res.status(400).json({ error: WHOLE_DAY_ERROR });
       return;
     }
 
     // Prevent duplicate folga on same day
     const existing = await queries.getEmployeesOnFolga(date);
     if (existing.has(employee_id)) {
-      res.status(409).json({ error: 'Employee already has a folga scheduled for this date' });
+      res.status(409).json({ error: 'Essa pessoa já tem folga nesse dia' });
       return;
     }
 
     // Prevent folga during vacation
     const onVacation = await queries.isEmployeeOnVacation(employee_id, date);
     if (onVacation) {
-      res.status(409).json({ error: 'Employee is on vacation on this date' });
+      res.status(409).json({ error: 'Essa pessoa está de férias nesse dia' });
       return;
     }
 
@@ -298,25 +315,48 @@ router.put('/:id', async (req: Request, res: Response) => {
     }
 
     const before = await queries.getFolgaById(id);
+    if (!before) {
+      res.status(404).json({ error: 'Folga not found' });
+      return;
+    }
     // A page opened before the 5x2 deploy doesn't send the flag: keep the folga's own
     const isCompensation = typeof req.body.is_compensation === 'boolean'
       ? req.body.is_compensation
-      : before?.is_compensation === true;
+      : before.is_compensation === true;
 
-    const blocked = folgaBlockedReason(date, isCompensation);
+    // A folga already on a blocked day (escala de dezembro) can still have its notes fixed
+    const dateChanged = before.date !== date;
+    const blocked = dateChanged || isCompensation !== (before.is_compensation === true) ? folgaBlockedReason(date, isCompensation) : null;
     if (blocked) {
       res.status(400).json({ error: blocked });
       return;
     }
+    // Moved to another day: same checks as a new folga
+    if (dateChanged) {
+      const sameDay = (await queries.getEmployeesOnFolga(date)).get(before.employee_id);
+      if (sameDay && sameDay.id !== id) {
+        res.status(409).json({ error: 'Essa pessoa já tem folga nesse dia' });
+        return;
+      }
+      if (await queries.isEmployeeOnVacation(before.employee_id, date)) {
+        res.status(409).json({ error: 'Essa pessoa está de férias nesse dia' });
+        return;
+      }
+    }
 
-    const isSaturday = new Date(date + 'T12:00:00Z').getUTCDay() === 6;
-    const maxHoursOff = isSaturday ? 4 : 8;
+    const maxHoursOff = getFolgaDayHours(date);
     const resolvedHoursOff = type === 'integral' ? maxHoursOff : (typeof hours_off === 'number' ? hours_off : 0);
 
     if (type === 'partial' && (resolvedHoursOff < 1 || resolvedHoursOff >= maxHoursOff)) {
       res.status(400).json({
-        error: `hours_off must be between 1 and ${maxHoursOff - 1} for partial folga on this day`,
+        error: `Nesse dia a folga parcial vai de 1h a ${maxHoursOff - 1}h`,
       });
+      return;
+    }
+
+    const employee = await queries.getEmployeeById(before.employee_id);
+    if (type === 'partial' && employee && coversWholeDay(employee, date, resolvedHoursOff)) {
+      res.status(400).json({ error: WHOLE_DAY_ERROR });
       return;
     }
 
@@ -328,10 +368,8 @@ router.put('/:id', async (req: Request, res: Response) => {
 
     await queries.logAudit('FOLGA_UPDATED', 'folga', id,
       `${date} — ${type === 'integral' ? 'Integral' : `Parcial (${resolvedHoursOff}h)`}${isCompensation ? ' — compensação de horas' : ''}`);
-    if (before) {
-      if (before.date !== date) await refreshStoredDaysSafe(before.employee_id, before.date, before.date);
-      await refreshStoredDaysSafe(before.employee_id, date, date);
-    }
+    if (dateChanged) await refreshStoredDaysSafe(before.employee_id, before.date, before.date);
+    await refreshStoredDaysSafe(before.employee_id, date, date);
 
     res.json({ success: true, message: 'Folga atualizada com sucesso' });
   } catch (error) {

@@ -27,6 +27,8 @@ export const punchAdjustmentApprovalSchema = z.object({
   corrected_punch_2: timeSchema,
   corrected_punch_3: timeSchema,
   corrected_punch_4: timeSchema,
+  /** The punches the gestor's page had loaded: only what changed is applied (punch-edit.ts) */
+  original_punches: z.object({ punch_1: timeSchema, punch_2: timeSchema, punch_3: timeSchema, punch_4: timeSchema }).nullable().optional(),
 }).refine(
   (data) => {
     // At least one punch must be provided

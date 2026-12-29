@@ -12,7 +12,7 @@ export const WORK_SCHEDULE = {
   LUNCH_DURATION_MINUTES: 96,
   /** Expected daily work in minutes (8h) - Monday to Friday */
   EXPECTED_DAILY_MINUTES: 480,
-  /** Expected Saturday work in minutes (4h) - 08:00 to 12:00 */
+  /** Sábado até 27/12/2026: 4h (08:00–12:00), e o do aprendiz. Desde 28/12/2026 são 6h (SATURDAY_6H_START) */
   EXPECTED_SATURDAY_MINUTES: 240,
   /** Number of expected clock punches per day (weekdays) */
   EXPECTED_PUNCHES: 4,
@@ -274,6 +274,11 @@ export function todayInSaoPaulo(now: Date = new Date()): string {
   return now.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 }
 
+/** Hora atual (HH:MM) em São Paulo */
+export function timeInSaoPaulo(now: Date = new Date()): string {
+  return now.toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+}
+
 /**
  * Check if a date is Saturday
  */
@@ -304,6 +309,8 @@ export interface ScheduleProfile {
   name?: string | null;
   saturday_minutes?: number | null;
   schedule_type?: string | null;
+  is_apprentice?: boolean | null;
+  works_saturday?: boolean | null;
   /** Escala 5x2 da pessoa por semana (getWeekScale) */
   escala_5x2?: Record<string, string> | null;
   /** Domingos trabalhados: { 'YYYY-MM-DD': minutos } (getSundayShiftMinutes) */
@@ -443,12 +450,33 @@ export function getSundayShiftMinutes(subject: ScheduleSubject, dateStr: string)
 }
 
 /**
- * Return the expected Saturday work minutes for a given employee: 360 in a week whose folga is
+ * Sábado das 08:00 às 14:00 (6h) para todos a partir desta data, no lugar de 08:00–12:00 (pedido de
+ * 28/12/2026; o primeiro sábado trabalhado é 09/01/2027, 02/01 é folga coletiva). Vale mesmo para quem
+ * tem saturday_minutes 240 no cadastro; sábados anteriores seguem a regra antiga. Não muda: aprendiz,
+ * o rodízio da Loja Sustentável e quem não trabalha sábado.
+ */
+export const SATURDAY_6H_START = '2026-12-28';
+export const SATURDAY_6H_MINUTES = 360;
+
+/** Horas de um dia inteiro de folga (a parcial vai até 1h a menos): 8 em dia de semana; no sábado, 4 até 27/12/2026 e 6 depois */
+export function getFolgaDayHours(dateStr: string): number {
+  if (!isSaturday(dateStr)) return 8;
+  return dateStr >= SATURDAY_6H_START ? 6 : 4;
+}
+
+/**
+ * Return the expected Saturday work minutes for a given employee. From SATURDAY_6H_START on, 360 for
+ * everyone but apprentices, the Loja Sustentável rotation (12h, getLojaSustentavelExpectedMinutes) and
+ * whoever doesn't work Saturdays. Before it (or without a date): 360 in a week whose folga is
  * on a weekday (escala 5x2, needs the date), otherwise their
  * `saturday_minutes` when set, otherwise 360 (08:00–14:00) for the legacy list
  * and 240 (08:00–12:00) for everyone else.
  */
 export function getSaturdayMinutes(subject: ScheduleSubject, dateStr?: string): number {
+  const person = subject && typeof subject !== 'string' ? subject : null;
+  if (dateStr && dateStr >= SATURDAY_6H_START && person?.works_saturday !== false && !isLojaSustentavelEmployee(subject)) {
+    return person?.is_apprentice === true ? WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES : SATURDAY_6H_MINUTES;
+  }
   if (dateStr && getWeekScale(subject, dateStr) === 'semana') return 360; // 08:00–14:00
   if (subject && typeof subject !== 'string') {
     const minutes = subject.saturday_minutes;

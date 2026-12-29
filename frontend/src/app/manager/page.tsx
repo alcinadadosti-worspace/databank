@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import RecordsTable from '@/components/RecordsTable';
 import { getLeaderRecords, getUnitRecords, getEmployeesByLeader, type DailyRecord, type UnitData } from '@/lib/api';
 import { daysAgo, todayISO, classificationBadge, classificationLabel, unitsForManager } from '@/lib/utils';
+import LoadError from '@/components/LoadError';
 import { useManagerAuth } from './ManagerAuthContext';
 import { useDebounce } from '@/lib/hooks';
 import { exportRecordsToPDF, exportWeeklySummaryToPDF } from '@/lib/pdf-export';
@@ -13,6 +14,8 @@ export default function ManagerDashboard() {
   const [records, setRecords] = useState<DailyRecord[]>([]);
   const [myUnits, setMyUnits] = useState<UnitData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [startDate, setStartDate] = useState(daysAgo(30));
   const [endDate, setEndDate] = useState(todayISO());
   const [unitDate, setUnitDate] = useState(todayISO());
@@ -24,27 +27,39 @@ export default function ManagerDashboard() {
 
   useEffect(() => {
     if (!manager) return;
+    if (!debouncedStartDate || !debouncedEndDate || !debouncedUnitDate) { // date being typed
+      setLoading(false);
+      return;
+    }
 
+    let stale = false;
     async function loadData() {
       setLoading(true);
+      setLoadError('');
       try {
         const [recData, unitsData, teamData] = await Promise.all([
           getLeaderRecords(manager!.id, debouncedStartDate, debouncedEndDate),
           getUnitRecords(debouncedUnitDate),
           getEmployeesByLeader(manager!.id),
         ]);
+        if (stale) return;
         setRecords(recData.records);
 
         // Own units plus the stores this manager covers as secondary approver
         setMyUnits(unitsForManager(unitsData.units, manager!.id, teamData.employees));
-      } catch (error) {
-        console.error('Failed to load:', error);
+      } catch (err) {
+        if (stale) return;
+        console.error('Failed to load:', err);
+        setRecords([]);
+        setMyUnits([]);
+        setLoadError((err as Error).message || 'erro de comunicação');
       } finally {
-        setLoading(false);
+        if (!stale) setLoading(false);
       }
     }
     loadData();
-  }, [manager, debouncedStartDate, debouncedEndDate, debouncedUnitDate]);
+    return () => { stale = true; };
+  }, [manager, debouncedStartDate, debouncedEndDate, debouncedUnitDate, reloadKey]);
 
   if (!manager) {
     return null;
@@ -84,7 +99,9 @@ export default function ManagerDashboard() {
       </div>
 
       {/* Unit Cards - Show all units for this manager */}
-      {myUnits.length > 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />
+      ) : myUnits.length > 0 ? (
         <div className="space-y-4">
           {myUnits.map((unitData) => (
             <div key={unitData.leader_id + '_' + unitData.unit_name} className="card p-0 overflow-hidden">

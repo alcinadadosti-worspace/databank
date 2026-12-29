@@ -20,6 +20,23 @@ export function formatDate(dateStr: string): string {
   return `${day}/${month}/${year}`;
 }
 
+/**
+ * Colunas Entrada/Intervalo/Retorno/Saída de um dia. No sábado bastam 2 batidas, então a 2ª é a
+ * saída — a não ser que a pessoa tenha batido a pausa (3ª ou 4ª preenchida), como em dia de semana.
+ */
+export function punchColumns(
+  r: { punch_1?: string | null; punch_2?: string | null; punch_3?: string | null; punch_4?: string | null },
+  saturday: boolean,
+): { entrada: string; intervalo: string; retorno: string; saida: string } {
+  const twoPunches = saturday && !r.punch_3 && !r.punch_4;
+  return {
+    entrada: r.punch_1 || '-',
+    intervalo: twoPunches ? '-' : (r.punch_2 || '-'),
+    retorno: twoPunches ? '-' : (r.punch_3 || '-'),
+    saida: (twoPunches ? r.punch_2 : r.punch_4) || '-',
+  };
+}
+
 export function formatDateTime(isoStr: string): string {
   const date = new Date(isoStr);
   const day = String(date.getDate()).padStart(2, '0');

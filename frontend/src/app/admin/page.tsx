@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import StatsCard from '@/components/StatsCard';
 import RecordsTable from '@/components/RecordsTable';
+import LoadError from '@/components/LoadError';
 import { getDashboardStats, getAllRecords, getLeaders, syncPunchesRange, getSyncStatus, type DashboardStats, type DailyRecord, type Leader, type SyncStatus } from '@/lib/api';
 import { daysAgo, todayISO } from '@/lib/utils';
 import { useDebounce } from '@/lib/hooks';
@@ -35,20 +36,34 @@ export default function AdminDashboard() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const syncPollingRef = useRef<NodeJS.Timeout | null>(null);
 
+  const requestSeq = useRef(0);
+  const datesChanged = useRef(false);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
   const loadRecords = useCallback(async (start: string, end: string) => {
+    const seq = ++requestSeq.current;
     setLoading(true);
+    setLoadError('');
     try {
       const recordsData = await getAllRecords(start, end);
+      if (seq !== requestSeq.current) return; // a newer period was asked meanwhile
       setAllRecords(recordsData.records);
-    } catch (error) {
-      console.error('Failed to load records:', error);
+    } catch (err) {
+      if (seq !== requestSeq.current) return;
+      console.error('Failed to load records:', err);
+      setAllRecords([]);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     async function loadInitial() {
+      const seq = ++requestSeq.current;
+      setLoading(true);
+      setLoadError('');
       try {
         const [statsData, recordsData, leadersData] = await Promise.all([
           getDashboardStats(),
@@ -56,31 +71,38 @@ export default function AdminDashboard() {
           getLeaders(),
         ]);
         setStats(statsData);
-        setAllRecords(recordsData.records);
+        if (seq === requestSeq.current) setAllRecords(recordsData.records);
         setLeaders(leadersData.leaders);
-      } catch (error) {
-        console.error('Failed to load dashboard:', error);
+      } catch (err) {
+        console.error('Failed to load dashboard:', err);
+        if (seq === requestSeq.current) setLoadError((err as Error).message || 'erro de comunicação');
       } finally {
-        setLoading(false);
+        if (seq === requestSeq.current) setLoading(false);
       }
     }
     loadInitial();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey]);
 
   // Reload records when debounced dates change (avoids multiple API calls)
   useEffect(() => {
-    if (!loading) {
-      loadRecords(debouncedStart, debouncedEnd);
+    // The first run is the initial load above; from then on every change counts, even while loading
+    if (!datesChanged.current) {
+      datesChanged.current = true;
+      return;
     }
+    loadRecords(debouncedStart, debouncedEnd);
   }, [debouncedStart, debouncedEnd]);
 
   // Poll for sync status
   useEffect(() => {
     if (!syncJobId) return;
 
+    let failures = 0;
     async function pollSyncStatus() {
       try {
         const data = await getSyncStatus(syncJobId!);
+        failures = 0;
         setSyncStatus(data);
 
         if (data.status === 'completed' || data.status === 'error') {
@@ -94,6 +116,15 @@ export default function AdminDashboard() {
         }
       } catch (err) {
         console.error('Failed to get sync status:', err);
+        // The job lives in the server's memory: after a restart it no longer exists and would poll forever
+        if (++failures >= 5) {
+          if (syncPollingRef.current) {
+            clearInterval(syncPollingRef.current);
+            syncPollingRef.current = null;
+          }
+          setSyncing(false);
+          setSyncError('A sincronização foi interrompida (o servidor pode ter reiniciado). Rode de novo.');
+        }
       }
     }
 
@@ -189,6 +220,8 @@ export default function AdminDashboard() {
         <h2 className="text-lg font-semibold text-text-primary">Dashboard</h2>
         <p className="text-sm text-text-tertiary mt-1">Visao geral do sistema de banco de horas</p>
       </div>
+
+      {loadError && <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />}
 
       {/* Stats Grid - Clickable */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 lg:gap-4">

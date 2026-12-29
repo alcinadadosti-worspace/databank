@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import DateRangePicker from '@/components/DateRangePicker';
 import MedicalLeaveForm from '@/components/MedicalLeaveForm';
 import { CertificateViewer, formatFileSize } from '@/components/MedicalCertificates';
@@ -62,7 +62,9 @@ export default function MedicalCertificatesList({ authType, leaderId }: { authTy
   const [deleting, setDeleting] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
 
+  const requestSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError('');
     try {
@@ -72,13 +74,17 @@ export default function MedicalCertificatesList({ authType, leaderId }: { authTy
         getMedicalCertificates(range.start, range.end, authType),
         getMedicalLeaves(range.start, leavesEnd, authType),
       ]);
+      if (seq !== requestSeq.current) return;
       // Files of panel atestados open from their atestado's row
       setCertificates(certData.certificates.filter(c => c.flow !== 'rh'));
       setLeaves(leaveData.leaves);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
+      setCertificates([]);
+      setLeaves([]);
       setError((err as Error).message || 'Erro ao carregar atestados');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [range, authType]);
 

@@ -20,11 +20,7 @@ export type RecalcEmployee = EmployeeScheduleInfo & { id: number };
 export async function recalculateDay(punches: PunchSet, date: string, employee: RecalcEmployee): Promise<DayRecalcResult> {
   const noHours = { totalWorkedMinutes: null, differenceMinutes: null };
 
-  // Loja Sustentável works on Sundays, and so does whoever has a sunday_shifts date; everyone else follows the holiday calendar
-  const isSunday = new Date(date + 'T12:00:00Z').getUTCDay() === 0;
-  const workingDay = (isLojaSustentavelEmployee(employee) && isSunday)
-    || getSundayShiftMinutes(employee, date) !== null || await queries.isWorkingDayAsync(date);
-  if (!workingDay) return { ...noHours, classification: null };
+  if (!(await isWorkday(date, employee))) return { ...noHours, classification: null };
 
   if ((await queries.getEmployeesOnVacation(date)).has(employee.id)) {
     return { ...noHours, classification: 'ferias' };
@@ -52,6 +48,37 @@ export async function recalculateDay(punches: PunchSet, date: string, employee: 
     differenceMinutes: result?.differenceMinutes ?? null,
     classification: result?.classification ?? null,
   };
+}
+
+/** Loja Sustentável works on Sundays, and so does whoever has a sunday_shifts date; everyone else follows the holiday calendar */
+async function isWorkday(date: string, employee: RecalcEmployee): Promise<boolean> {
+  const isSunday = new Date(date + 'T12:00:00Z').getUTCDay() === 0;
+  return (isLojaSustentavelEmployee(employee) && isSunday)
+    || getSundayShiftMinutes(employee, date) !== null || await queries.isWorkingDayAsync(date);
+}
+
+/**
+ * recalculateDay for a manual edit. A past working day still incomplete after the edit goes back to
+ * "Ajuste" (or keeps Falta/Sem registro when there are no punches at all): with no classification
+ * it vanished from the gestor's pending list, and the 10:00 check never looks at it again.
+ */
+export async function recalculateEditedDay(
+  punches: PunchSet, date: string, employee: RecalcEmployee, previousClassification: string | null | undefined
+): Promise<DayRecalcResult> {
+  const calc = await recalculateDay(punches, date, employee);
+  if (calc.classification || date >= todayInSaoPaulo()) return calc;
+  const person = employee as queries.Employee; // `{ id }` alone (no longer registered) reads as the default schedule
+  if (!(await isWorkday(date, employee)) || !(await queries.isWorkingDayForEmployee(date, person))) return calc;
+  const stored = { date, punch_1: punches.punch1, punch_2: punches.punch2, punch_3: punches.punch3, punch_4: punches.punch4 };
+  if (queries.computeMissingPunchesForRecord(stored, { ...person, name: person.name ?? '' }).length === 0) return calc;
+  const previous = previousClassification || null;
+  if (punches.punch1 || punches.punch2 || punches.punch3 || punches.punch4) {
+    return { ...calc, classification: previous === 'atestado_medico' ? previous : 'ajuste' };
+  }
+  // No punches at all: whoever had them until now is "Sem registro"; a day that never had a label
+  // (e.g. a Loja Sustentável rest day) stays without one
+  const hadPunches = previous === 'ajuste' || (previous !== null && COMPUTED.has(previous));
+  return { ...calc, classification: hadPunches ? 'sem_registro' : previous };
 }
 
 /** Classifications the hours calculation produces (as opposed to decisions). */
@@ -99,8 +126,12 @@ export async function refreshStoredDays(
         ? calc
         : { ...calc, classification: hasPunches ? 'ajuste' : 'sem_registro' };
     } else if (!r.classification || COMPUTED.has(r.classification)) {
-      if (!calc.classification) continue; // incomplete punches: nothing better to say
-      next = calc;
+      if (!calc.classification && !r.classification) continue; // incomplete punches: nothing better to say
+      // Was computed against a shorter journey (partial folga/hours of atestado now removed) and is
+      // incomplete for the full one: "Ajuste", or left open today for the punches still to come
+      next = calc.classification || r.date >= today || !(await isWorkday(r.date, employee))
+        ? calc
+        : { ...calc, classification: 'ajuste' };
     } else {
       continue; // gestor decision (falta, atestado, ajuste…) stays
     }

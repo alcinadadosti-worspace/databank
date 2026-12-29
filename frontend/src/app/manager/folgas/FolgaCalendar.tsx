@@ -15,13 +15,6 @@ import WeekBoard from './WeekBoard';
 
 const HELP_KEY = 'folgas-calendario-ajuda';
 
-// Respostas do servidor em inglês → texto para o gestor
-const SERVER_ERRORS: Record<string, string> = {
-  'Employee already has a folga scheduled for this date': 'já tem folga nesse dia',
-  'Employee is on vacation on this date': 'está de férias nesse dia',
-  'Employee not found': 'colaborador não encontrado',
-};
-
 type View = 'semana' | 'mes' | 'ano';
 
 interface SaveResult {
@@ -144,7 +137,7 @@ export default function FolgaCalendar({ managerId, folgas, onFolgasChanged }: Pr
         ok.push({ name, date: p.date });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'erro ao salvar';
-        failed.push({ name, date: p.date, error: SERVER_ERRORS[message] ?? message });
+        failed.push({ name, date: p.date, error: message });
       }
       setSaving({ done: i + 1, total: items.length });
     }

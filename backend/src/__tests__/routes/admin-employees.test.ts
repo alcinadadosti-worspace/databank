@@ -137,7 +137,7 @@ describe('GET /solides/roster', () => {
     expect(taciane).toMatchObject({ units: { required: true }, kind: 'cards', own_card: null, default_secondary_approver_id: 10 });
     expect(body.leaders.find((l: any) => l.id === 12)).toMatchObject({ kind: 'own', own_card: 'Card' });
     expect(body.leaders.map((l: any) => l.id)).not.toContain(14); // hidden leader is not offered
-    expect(body.card_defaults).toEqual({ Card: { journey: 'padrao', saturday: 'ate_12' } });
+    expect(body.card_defaults).toEqual({ Card: { journey: 'padrao', saturday: 'ate_14' } });
     expect(s.fetchEmployeeRoster).toHaveBeenCalledWith(false);
   });
 
@@ -249,7 +249,7 @@ describe('trocar gestor', () => {
     id: 32, name: 'Sandra da Conceição Freitas', slack_id: 'U0A1P79UK0T', leader_id: 12, secondary_approver_id: null,
     unit_name: null, no_punch_required: false, alert_cover_leader_id: 10, is_apprentice: false, works_saturday: true,
   };
-  const FROM = { leader_id: 12, secondary_approver_id: null, unit_name: null, saturday: 'ate_12', alert_cover_leader_id: 10 };
+  const FROM = { leader_id: 12, secondary_approver_id: null, unit_name: null, saturday: 'ate_14', alert_cover_leader_id: 10 };
 
   beforeEach(() => {
     q.getEmployeeFresh.mockResolvedValue({ ...SANDRA } as any);
@@ -267,7 +267,7 @@ describe('trocar gestor', () => {
     expect(res.status).toBe(200);
     const body: any = await res.json();
     expect(body.employee).toMatchObject({
-      id: 32, leader_id: 12, leader_name: 'Mariane Santos Sousa', card: 'Loja Penedo', journey: 'padrao', saturday: 'ate_12',
+      id: 32, leader_id: 12, leader_name: 'Mariane Santos Sousa', card: 'Loja Penedo', journey: 'padrao', saturday: 'ate_14',
       alert_cover_name: 'Kemilly Rafaelly Souza Silva',
     });
     expect(body.pending).toEqual({ adjustments: 2, justifications: 1 });
@@ -297,10 +297,10 @@ describe('trocar gestor', () => {
   });
 
   it('Saturday or alert detour changed by someone else since the form opened → 409', async () => {
-    q.getEmployeeFresh.mockResolvedValue({ ...SANDRA, saturday_minutes: 360 } as any); // now until 14h
-    expect((await call('POST', '/employee/32/transfer', { leader_id: 10, saturday: 'ate_12', from: FROM })).status).toBe(409);
+    q.getEmployeeFresh.mockResolvedValue({ ...SANDRA, works_saturday: false } as any); // no longer works Saturdays
+    expect((await call('POST', '/employee/32/transfer', { leader_id: 10, saturday: 'ate_14', from: FROM })).status).toBe(409);
     q.getEmployeeFresh.mockResolvedValue({ ...SANDRA, alert_cover_leader_id: 12 } as any);
-    expect((await call('POST', '/employee/32/transfer', { leader_id: 10, saturday: 'ate_12', from: FROM })).status).toBe(409);
+    expect((await call('POST', '/employee/32/transfer', { leader_id: 10, saturday: 'ate_14', from: FROM })).status).toBe(409);
     expect(q.transferEmployee).not.toHaveBeenCalled();
   });
 
@@ -309,7 +309,7 @@ describe('trocar gestor', () => {
     const options: any = await (await call('GET', '/employee/32/transfer-options')).json();
     expect(options.employee.leader_id).toBeNull();
     const res = await call('POST', '/employee/32/transfer', {
-      leader_id: 12, saturday: 'ate_12', from: { ...FROM, leader_id: null, alert_cover_leader_id: null },
+      leader_id: 12, saturday: 'ate_14', from: { ...FROM, leader_id: null, alert_cover_leader_id: null },
     });
     expect(res.status).toBe(200);
     expect(q.transferEmployee).toHaveBeenCalledWith(32, expect.anything(), { leader_id: 12, unit_name: null });
@@ -327,7 +327,7 @@ describe('trocar gestor', () => {
 
   it('the change is saved even if the audit log fails afterwards', async () => {
     q.logAudit.mockRejectedValue(new Error('firestore down'));
-    const res = await call('POST', '/employee/32/transfer', { leader_id: 10, saturday: 'ate_12', from: FROM });
+    const res = await call('POST', '/employee/32/transfer', { leader_id: 10, saturday: 'ate_14', from: FROM });
     expect(res.status).toBe(200);
     expect(q.transferEmployee).toHaveBeenCalled();
   });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import LoadError from '@/components/LoadError';
 import { getUnitRecords, getEmployeesByLeader, fixLeaderDayRecord, type UnitEmployee } from '@/lib/api';
 import { todayISO, daysAgo, formatDate, classificationBadge, classificationLabel, unitsForManager } from '@/lib/utils';
 import { useManagerAuth } from '../ManagerAuthContext';
@@ -60,6 +61,7 @@ export default function ManagerAbsences() {
     reason: '',
   });
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
 
   const rangeError = (() => {
@@ -73,6 +75,7 @@ export default function ManagerAbsences() {
     if (!manager) return;
     const seq = ++requestSeq.current;
     setLoading(true);
+    setLoadError('');
     try {
       const dates = listDates(start, end);
       const teamData = await getEmployeesByLeader(manager.id);
@@ -104,6 +107,9 @@ export default function ManagerAbsences() {
       setDays(results);
     } catch (err) {
       console.error('Failed to load absences:', err);
+      if (seq !== requestSeq.current) return;
+      setDays([]);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
@@ -140,6 +146,8 @@ export default function ManagerAbsences() {
 
     try {
       await fixLeaderDayRecord(manager.id, fixingEmployee.id, fixingDate, {
+        // Launched from "no punches": a punch the sync brought meanwhile stays
+        original_punches: { punch_1: null, punch_2: null, punch_3: null, punch_4: null },
         punch_1: fixForm.punch_1 || null,
         punch_2: fixForm.punch_2 || null,
         punch_3: fixForm.punch_3 || null,
@@ -215,6 +223,8 @@ export default function ManagerAbsences() {
 
           {loading ? (
             <p className="text-sm text-text-tertiary">Carregando...</p>
+          ) : loadError ? (
+            <LoadError message={loadError} onRetry={() => loadAbsences(startDate, endDate)} />
           ) : totalAbsences === 0 ? (
             <div className="card text-center py-12">
               <p className="text-status-success text-sm font-medium">

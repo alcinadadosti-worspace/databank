@@ -7,6 +7,7 @@ import {
   type PunchAdjustmentFull, type RecordWithoutAdjustment,
 } from '@/lib/api';
 import { formatDate, adjustmentTypeLabel } from '@/lib/utils';
+import LoadError from '@/components/LoadError';
 import { useManagerAuth } from '../ManagerAuthContext';
 import { useMedicalCertificates, certificateKey, CertificateButton } from '@/components/MedicalCertificates';
 
@@ -45,9 +46,11 @@ export default function ManagerAjustes() {
   const adjustmentDates = useMemo(() => adjustments.map(a => a.date).filter(Boolean), [adjustments]);
   const { byDay: certificates } = useMedicalCertificates(manager ? 'manager' : undefined, adjustmentDates);
 
+  const [loadError, setLoadError] = useState('');
   const loadAll = useCallback(async () => {
     if (!manager) return;
     setLoadingPending(true);
+    setLoadError('');
     setLoadingUnadjusted(true);
     try {
       const [pData, uData] = await Promise.all([
@@ -77,8 +80,11 @@ export default function ManagerAjustes() {
         };
       });
       setUCorrectedTimes(initialUTimes);
-    } catch (error) {
-      console.error('Failed to load ajustes:', error);
+    } catch (err) {
+      console.error('Failed to load ajustes:', err);
+      setAdjustments([]);
+      setUnadjusted([]);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
       setLoadingPending(false);
       setLoadingUnadjusted(false);
@@ -97,6 +103,15 @@ export default function ManagerAjustes() {
     setCorrectedTimes(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
   }
 
+  /** The punches this page had loaded, so the server applies only what the gestor changed */
+  function originalOf(id: number) {
+    const a = adjustments.find(x => x.id === id);
+    return {
+      punch_1: a?.current_punch_1 || null, punch_2: a?.current_punch_2 || null,
+      punch_3: a?.current_punch_3 || null, punch_4: a?.current_punch_4 || null,
+    };
+  }
+
   async function handleApprove(id: number) {
     if (!manager) return;
     const times = correctedTimes[id];
@@ -109,6 +124,7 @@ export default function ManagerAjustes() {
     setActionLoading(id);
     try {
       await approvePunchAdjustment(id, manager.name, comment, {
+        original_punches: originalOf(id),
         corrected_punch_1: times.punch_1 || null,
         corrected_punch_2: times.punch_2 || null,
         corrected_punch_3: times.punch_3 || null,
@@ -117,8 +133,8 @@ export default function ManagerAjustes() {
       setAdjustments(prev => prev.filter(a => a.id !== id));
       setComments(prev => { const u = { ...prev }; delete u[id]; return u; });
       setCorrectedTimes(prev => { const u = { ...prev }; delete u[id]; return u; });
-    } catch {
-      setErrors(prev => ({ ...prev, [id]: 'Erro ao aprovar' }));
+    } catch (err) {
+      setErrors(prev => ({ ...prev, [id]: (err as Error).message || 'Erro ao aprovar' }));
     } finally {
       setActionLoading(null);
     }
@@ -136,8 +152,8 @@ export default function ManagerAjustes() {
       await rejectPunchAdjustment(id, manager.name, comment);
       setAdjustments(prev => prev.filter(a => a.id !== id));
       setComments(prev => { const u = { ...prev }; delete u[id]; return u; });
-    } catch {
-      setErrors(prev => ({ ...prev, [id]: 'Erro ao rejeitar' }));
+    } catch (err) {
+      setErrors(prev => ({ ...prev, [id]: (err as Error).message || 'Erro ao rejeitar' }));
     } finally {
       setActionLoading(null);
     }
@@ -158,8 +174,9 @@ export default function ManagerAjustes() {
     try {
       await reinforcePunchAdjustmentAlert([recordId]);
       setReinforced(prev => new Set(prev).add(recordId));
-    } catch {
-      // silent — user can retry
+    } catch (err) {
+      // e.g. notifications paused: say so, otherwise it looks like the alert went out
+      setUErrors(prev => ({ ...prev, [recordId]: (err as Error).message || 'Erro ao enviar o alerta' }));
     } finally {
       setReinforcing(prev => { const s = new Set(prev); s.delete(recordId); return s; });
     }
@@ -190,6 +207,7 @@ export default function ManagerAjustes() {
         comment,
         rec.employee_id,
         action === 'approve' ? {
+          original_punches: { punch_1: rec.punch_1, punch_2: rec.punch_2, punch_3: rec.punch_3, punch_4: rec.punch_4 },
           corrected_punch_1: t?.punch_1 || null,
           corrected_punch_2: t?.punch_2 || null,
           corrected_punch_3: t?.punch_3 || null,
@@ -199,8 +217,8 @@ export default function ManagerAjustes() {
       setUnadjusted(prev => prev.filter(r => r.daily_record_id !== rec.daily_record_id));
       setUComments(prev => { const u = { ...prev }; delete u[rec.daily_record_id]; return u; });
       setUCorrectedTimes(prev => { const u = { ...prev }; delete u[rec.daily_record_id]; return u; });
-    } catch {
-      setUErrors(prev => ({ ...prev, [rec.daily_record_id]: `Erro ao ${action === 'approve' ? 'aprovar' : 'reprovar'}` }));
+    } catch (err) {
+      setUErrors(prev => ({ ...prev, [rec.daily_record_id]: (err as Error).message || `Erro ao ${action === 'approve' ? 'aprovar' : 'reprovar'}` }));
     } finally {
       setUActionLoading(null);
     }
@@ -237,6 +255,8 @@ export default function ManagerAjustes() {
 
         {loadingPending ? (
           <p className="text-sm text-text-tertiary">Carregando...</p>
+        ) : loadError ? (
+          <LoadError message={loadError} onRetry={loadAll} />
         ) : adjustments.length === 0 ? (
           <div className="card text-center py-8">
             <p className="text-text-tertiary text-sm">Nenhum ajuste de ponto pendente</p>
@@ -349,7 +369,7 @@ export default function ManagerAjustes() {
         </h3>
         <p className="text-xs text-text-tertiary -mt-2">Últimos 30 dias · colaboradores que esqueceram de bater ponto e ainda não solicitaram ajuste</p>
 
-        {loadingUnadjusted ? (
+        {loadError ? null : loadingUnadjusted ? (
           <p className="text-sm text-text-tertiary">Carregando...</p>
         ) : unadjusted.length === 0 ? (
           <div className="card text-center py-8">

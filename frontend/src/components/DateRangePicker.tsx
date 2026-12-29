@@ -7,13 +7,16 @@ interface DateRangePickerProps {
   onRangeChange: (start: string, end: string) => void;
   /** Days back used for the initial range (default: 30) */
   initialDays?: number;
+  /** Range already chosen by the parent, so the picker shows it again when the tab reopens */
+  initialStart?: string;
+  initialEnd?: string;
   /** Show a "Tudo" button that clears both dates and emits empty strings */
   allowClear?: boolean;
 }
 
-export default function DateRangePicker({ onRangeChange, initialDays = 30, allowClear = false }: DateRangePickerProps) {
-  const [start, setStart] = useState(daysAgo(initialDays));
-  const [end, setEnd] = useState(todayISO());
+export default function DateRangePicker({ onRangeChange, initialDays = 30, initialStart, initialEnd, allowClear = false }: DateRangePickerProps) {
+  const [start, setStart] = useState(initialStart ?? daysAgo(initialDays));
+  const [end, setEnd] = useState(initialEnd ?? todayISO());
 
   // Debounce the API call to avoid multiple requests when dates change rapidly
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);

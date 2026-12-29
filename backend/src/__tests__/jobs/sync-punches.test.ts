@@ -7,6 +7,7 @@ jest.mock('../../slack/bot', () => ({ sendEmployeeAlert: jest.fn() }));
 jest.mock('../../models/queries', () => ({
   getEmployeesOnFolga: jest.fn(),
   getMedicalLeaveCoverage: jest.fn(),
+  getEmployeesOnVacation: jest.fn(),
   getDailyRecordsByDate: jest.fn(),
   getAllEmployees: jest.fn(),
   updateEmployeeSolidesId: jest.fn(),
@@ -35,6 +36,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   q.getEmployeesOnFolga.mockResolvedValue(new Map());
   q.getMedicalLeaveCoverage.mockResolvedValue(new Map());
+  q.getEmployeesOnVacation.mockResolvedValue(new Set());
   q.isWorkingDayAsync.mockResolvedValue(true);
   q.getHolidayCoverage.mockResolvedValue({ everyone: false, employeeIds: new Set() });
   q.getAllEmployees.mockResolvedValue([
@@ -153,4 +155,52 @@ it('a 4h atestado: the morning alone is the whole day (normal); with 1h off it w
   q.getMedicalLeaveCoverage.mockResolvedValue(new Map([[1, { fullDay: false, hoursOff: 1 }]]));
   await syncPunches(DATE, { skipNotifications: true });
   expect(q.upsertDailyRecord.mock.calls[0].slice(6)).toEqual([null, null, null]); // not "Atraso" at lunch time
+});
+
+it('on vacation: punches saved as férias, never an alert', async () => {
+  fetchMock.mockResolvedValue(fullDay('s1'));
+  q.getDailyRecordsByDate.mockResolvedValue([]);
+  q.getEmployeesOnVacation.mockResolvedValue(new Set([1]));
+  await syncPunches(DATE);
+  expect(q.upsertDailyRecord.mock.calls[0].slice(6)).toEqual([null, null, 'ferias']);
+  expect(q.getDailyRecord).not.toHaveBeenCalled();
+});
+
+describe('days still in progress', () => {
+  const SATURDAY = '2027-01-09';
+  function pairs(date: string, ...times: [string, string | null][]) {
+    const ms = (t: string) => Date.parse(`${date}T${t}:00Z`) + 3 * 3600 * 1000;
+    return times.map(([a, b], i) => ({ id: `p${i}`, employeeId: 's1', employeeName: '', date, dateIn: ms(a), dateOut: b ? ms(b) : null, type: 0, status: 'APPROVED' })) as any;
+  }
+  async function run(date: string, nowBrt: string, ...times: [string, string | null][]) {
+    jest.setSystemTime(new Date(Date.parse(`${date}T${nowBrt}:00Z`) + 3 * 3600 * 1000));
+    fetchMock.mockResolvedValue(pairs(date, ...times));
+    q.getDailyRecordsByDate.mockResolvedValue([]);
+    await syncPunches(date, { skipNotifications: true });
+    return q.upsertDailyRecord.mock.calls[0].slice(2, 9);
+  }
+  beforeEach(() => { jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }); });
+  afterEach(() => jest.useRealTimers());
+
+  it('weekday: leaving mid-afternoon is only "Atraso" after 18:00', async () => {
+    const day: [string, string][] = [['08:00', '12:00'], ['13:36', '15:00']];
+    expect((await run(DATE, '15:05', ...day))[6]).toBeNull();
+    q.upsertDailyRecord.mockClear();
+    expect((await run(DATE, '18:05', ...day))[6]).toBe('late');
+  });
+
+  it('Saturday: out for the break at 12:00 waits until 15:00', async () => {
+    expect((await run(SATURDAY, '12:05', ['08:00', '12:00']))[6]).toBeNull();
+    q.upsertDailyRecord.mockClear();
+    expect((await run(SATURDAY, '15:05', ['08:00', '12:00']))[6]).toBe('late');
+  });
+
+  it('Saturday with the break: 08:00-12:00 and 12:15-14:15 is a normal 6h day', async () => {
+    expect(await run(SATURDAY, '14:20', ['08:00', '12:00'], ['12:15', '14:15']))
+      .toEqual(['08:00', '12:00', '12:15', '14:15', 360, 0, 'normal']);
+  });
+
+  it('Saturday: back from the break without the exit is not calculated', async () => {
+    expect((await run(SATURDAY, '20:00', ['08:00', '12:00'], ['12:15', null])).slice(4)).toEqual([null, null, null]);
+  });
 });

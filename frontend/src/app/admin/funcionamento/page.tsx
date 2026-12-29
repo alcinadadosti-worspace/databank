@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import LoadError from '@/components/LoadError';
 import { getUnitRecords, resyncPunches, type UnitData } from '@/lib/api';
 import { todayISO, classificationBadge, classificationLabel } from '@/lib/utils';
 
@@ -11,16 +12,26 @@ export default function FuncionamentoUnidade() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
 
+  const requestSeq = useRef(0);
+  const [loadError, setLoadError] = useState('');
+
   const loadData = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
+    setLoadError('');
     try {
       const data = await getUnitRecords(date);
+      if (seq !== requestSeq.current) return;
       setUnits(data.units);
       setIsHoliday(data.is_holiday ?? false);
-    } catch (error) {
-      console.error('Failed to load unit records:', error);
+    } catch (err) {
+      if (seq !== requestSeq.current) return;
+      console.error('Failed to load unit records:', err);
+      setUnits([]);
+      setIsHoliday(false);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [date]);
 
@@ -93,6 +104,8 @@ export default function FuncionamentoUnidade() {
 
       {loading ? (
         <p className="text-sm text-text-tertiary">Carregando...</p>
+      ) : loadError ? (
+        <LoadError message={loadError} onRetry={loadData} />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
           {units.map((unit) => (

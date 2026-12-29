@@ -35,11 +35,11 @@ describe('escala 5x2 por pessoa e semana', () => {
     expect(getExpectedMinutes('2026-12-16', false, 240, emp)).toBe(504);
   });
 
-  it('semana sem escala lançada segue o time e o sábado do cadastro', () => {
+  it('semana sem escala lançada segue o time; o sábado é de 6h desde 28/12/2026', () => {
     expect(getWeekScale(emp, '2026-12-29')).toBeNull();
     expect(getExpectedMinutes('2026-12-29', false, 240, emp)).toBe(504);
     expect(getExpectedMinutes('2026-12-29', false, 240, { ...emp, leader_id: 9 })).toBe(540);
-    expect(getSaturdayMinutes(emp, '2027-01-09')).toBe(240);
+    expect(getSaturdayMinutes(emp, '2027-01-09')).toBe(360);
     expect(getSaturdayMinutes(emp)).toBe(240);
   });
 

@@ -9,7 +9,8 @@ import { getDb } from '../models/database';
  * (scripts/set-slack-notifications.ts).
  */
 const TTL_MS = 60_000;
-let cached = false;
+// Até a primeira leitura dar certo, considera pausado: uma falha logo após o deploy não pode soltar avisos
+let cached = true;
 let cachedAt = 0;
 
 export async function notificationsPaused(): Promise<boolean> {

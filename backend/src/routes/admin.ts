@@ -2,8 +2,8 @@ import { Router, Request, Response } from 'express';
 import * as queries from '../models/queries';
 import { syncPunches } from '../jobs/sync-punches';
 import { sendEmployeeAlert, sendManagerDailySummary, getSlackApp } from '../slack/bot';
-import { calculateDailyHours } from '../services/hours-calculator';
-import { recalculateDay } from '../services/day-recalc';
+import { recalculateDay, recalculateEditedDay } from '../services/day-recalc';
+import { mergeEditedPunches, punchOrderError } from '../services/punch-edit';
 import {
   getSolidesRoster, listSlackUsers, suggestSlackAccounts, buildRosterView, defaultSecondaryApprover,
   buildPanelEmployee, computePendencias, computeCardDefaults,
@@ -741,14 +741,16 @@ router.put('/record/:id', async (req: Request, res: Response) => {
     const employee = (await queries.getEmployeeById(existingRecord.employee_id)) ?? { id: existingRecord.employee_id };
 
     // Recalculate hours with new punches
-    const punchSet = {
-      punch1: punch_1 || null,
-      punch2: punch_2 || null,
-      punch3: punch_3 || null,
-      punch4: punch_4 || null,
-    };
+    // Only what the person changed on screen (punch-edit.ts)
+    const merged = mergeEditedPunches(existingRecord, { punch_1, punch_2, punch_3, punch_4 }, req.body.original_punches);
+    const orderError = punchOrderError(merged, existingRecord);
+    if (orderError) {
+      res.status(400).json({ error: orderError });
+      return;
+    }
+    const punchSet = { punch1: merged.punch_1, punch2: merged.punch_2, punch3: merged.punch_3, punch4: merged.punch_4 };
 
-    const calcResult = await recalculateDay(punchSet, existingRecord.date, employee);
+    const calcResult = await recalculateEditedDay(punchSet, existingRecord.date, employee, existingRecord.classification);
 
     // Build old values for audit
     const oldValues = {
@@ -763,10 +765,10 @@ router.put('/record/:id', async (req: Request, res: Response) => {
     // Update the record
     const updated = await queries.updateDailyRecordPunches(
       recordId,
-      punch_1 || null,
-      punch_2 || null,
-      punch_3 || null,
-      punch_4 || null,
+      merged.punch_1,
+      merged.punch_2,
+      merged.punch_3,
+      merged.punch_4,
       calcResult?.totalWorkedMinutes ?? null,
       calcResult?.differenceMinutes ?? null,
       calcResult?.classification ?? null,
@@ -786,7 +788,7 @@ router.put('/record/:id', async (req: Request, res: Response) => {
         date: existingRecord.date,
         employeeId: existingRecord.employee_id,
         oldValues,
-        newValues: { punch_1, punch_2, punch_3, punch_4 },
+        newValues: merged,
       })
     );
 
@@ -795,10 +797,7 @@ router.put('/record/:id', async (req: Request, res: Response) => {
       message: 'Registro atualizado com sucesso',
       record: {
         id: recordId,
-        punch_1: punch_1 || null,
-        punch_2: punch_2 || null,
-        punch_3: punch_3 || null,
-        punch_4: punch_4 || null,
+        ...merged,
         total_worked_minutes: calcResult?.totalWorkedMinutes ?? null,
         difference_minutes: calcResult?.differenceMinutes ?? null,
         classification: calcResult?.classification ?? null,
@@ -980,14 +979,12 @@ router.post('/recalculate-saturdays', async (req: Request, res: Response) => {
         punch4: record.punch_4 || null,
       };
 
-      const calcResult = calculateDailyHours(punchSet, {
-        date: record.date,
-        isApprentice: false,
-        employeeName: employeeById.get(record.employee_id)?.name,
-        employee: employeeById.get(record.employee_id) ?? null,
-      });
+      // Same rules as the sync (folga, atestado, vacation); a gestor's decision is never recalculated
+      if (!['normal', 'late', 'overtime'].includes(record.classification ?? '')) continue;
+      const employee = employeeById.get(record.employee_id) ?? { id: record.employee_id };
+      const calcResult = await recalculateDay(punchSet, record.date, employee);
 
-      if (calcResult) {
+      if (calcResult.totalWorkedMinutes !== null) {
         const oldDiff = record.difference_minutes;
         const newDiff = calcResult.differenceMinutes;
 

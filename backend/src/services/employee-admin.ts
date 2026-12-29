@@ -8,7 +8,7 @@
 import { env } from '../config/env';
 import { fetchEmployeeRoster, type SolidesRosterEntry } from './solides-api';
 import {
-  getSaturdayMinutes, isLojaSustentavelEmployee, isNoLunchEmployee, WORK_SCHEDULE, type ScheduleType,
+  getSaturdayMinutes, isLojaSustentavelEmployee, isNoLunchEmployee, todayInSaoPaulo, WORK_SCHEDULE, type ScheduleType,
 } from '../config/constants';
 import type { Employee, Leader, PanelEmployeeInput } from '../models/queries';
 
@@ -221,7 +221,7 @@ export function computeCardDefaults(
     const journey: Journey = isLojaSustentavelEmployee(e) ? 'loja_sustentavel'
       : isNoLunchEmployee(e) ? 'sem_almoco' : 'padrao';
     const saturday: SaturdayOption = e.works_saturday === false ? 'nao_trabalha'
-      : getSaturdayMinutes(e) > WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES ? 'ate_14' : 'ate_12';
+      : getSaturdayMinutes(e, todayInSaoPaulo()) > WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES ? 'ate_14' : 'ate_12';
     if (!counts.has(card)) counts.set(card, { journey: new Map(), saturday: new Map() });
     const c = counts.get(card)!;
     c.journey.set(journey, (c.journey.get(journey) ?? 0) + 1);
@@ -252,6 +252,8 @@ export const JOURNEYS = ['padrao', 'aprendiz', 'loja_sustentavel', 'sem_almoco']
 export type Journey = typeof JOURNEYS[number];
 export const SATURDAYS = ['ate_12', 'ate_14', 'nao_trabalha'] as const;
 export type SaturdayOption = typeof SATURDAYS[number];
+/** Since 28/12/2026 (SATURDAY_6H_START) only apprentices can have a Saturday until 12:00 */
+const SATURDAY_UNTIL_12_ERROR = 'O sábado agora é das 8h às 14h: escolha "até 14h" ou "não trabalha" (se a opção não aparecer, atualize a página)';
 
 const SLACK_ID_PATTERN = /^[UW][A-Z0-9]{6,14}$/;
 
@@ -318,9 +320,10 @@ export function buildPanelEmployee(body: any, ctx: ImportContext): ImportCheck {
 
   const journey: Journey = (JOURNEYS as readonly string[]).includes(body?.journey) ? body.journey : 'padrao';
   const saturday: SaturdayOption = (SATURDAYS as readonly string[]).includes(body?.saturday) ? body.saturday
-    : journey === 'aprendiz' ? 'nao_trabalha' : 'ate_12';
+    : journey === 'aprendiz' ? 'nao_trabalha' : 'ate_14';
   // Apprentices are capped at 4h on Saturday by the sync; "until 14:00" would contradict it
   if (journey === 'aprendiz' && saturday === 'ate_14') return fail(400, 'Jovem aprendiz não trabalha sábado até 14h');
+  if (saturday === 'ate_12' && journey !== 'aprendiz' && journey !== 'loja_sustentavel') return fail(400, SATURDAY_UNTIL_12_ERROR);
   const scheduleType: ScheduleType = journey === 'loja_sustentavel' ? 'loja_sustentavel'
     : journey === 'sem_almoco' ? 'sem_almoco' : 'padrao';
   // Loja Sustentável: Saturday is part of the 12h rotation (no 12:00/14:00 Saturday)
@@ -369,7 +372,7 @@ export function currentJourney(emp: ScheduleEmployee): Journey {
 /** The Saturday someone has today (field when set, otherwise the legacy lists) */
 export function currentSaturday(emp: ScheduleEmployee): SaturdayOption {
   if (emp.works_saturday === false) return 'nao_trabalha';
-  return getSaturdayMinutes(emp) > WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES ? 'ate_14' : 'ate_12';
+  return getSaturdayMinutes(emp, todayInSaoPaulo()) > WORK_SCHEDULE.EXPECTED_SATURDAY_MINUTES ? 'ate_14' : 'ate_12';
 }
 
 export type TransferEmployee = Pick<Employee,
@@ -448,6 +451,7 @@ export function buildEmployeeTransfer(body: any, ctx: TransferContext): Transfer
   if (saturday !== saturdayBefore) {
     if (isLojaSustentavelEmployee(emp)) return fail(400, 'No rodízio da Loja Sustentável o sábado faz parte da escala de 12h e não muda por aqui');
     if (emp.is_apprentice && saturday === 'ate_14') return fail(400, 'Jovem aprendiz não trabalha sábado até 14h');
+    if (!emp.is_apprentice && saturday === 'ate_12') return fail(400, SATURDAY_UNTIL_12_ERROR);
   }
 
   const leaderChanged = leaderId !== emp.leader_id;

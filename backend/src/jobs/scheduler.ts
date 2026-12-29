@@ -1,6 +1,6 @@
 import { CronJob } from 'cron';
 import { syncPunches } from './sync-punches';
-import { runDailyChecks, sendWeeklyManagerAlerts } from './manager-daily-alert';
+import { labelIncompletePunches, runDailyChecks, sendWeeklyManagerAlerts } from './manager-daily-alert';
 import { sendEntryReminders, sendExitReminders, sendSaturdayExitReminders, sendSaturdayLateExitReminders, checkLunchReturnReminders } from './punch-reminders';
 import { syncUpcomingHolidays } from '../services/holiday-sync';
 
@@ -54,6 +54,14 @@ export function startScheduler(): void {
         const yesterdayStr = yesterday.toISOString().split('T')[0];
         console.log(`[scheduler] Running second catch-up sync for ${yesterdayStr}...`);
         await syncPunches(yesterdayStr, { skipNotifications: true });
+        // Monday: "yesterday" is Sunday, so Saturday's late punches need their own silent pass
+        if (new Date(yesterdayStr + 'T12:00:00Z').getUTCDay() === 0) {
+          const saturday = new Date(yesterdayStr + 'T12:00:00Z');
+          saturday.setUTCDate(saturday.getUTCDate() - 1);
+          const saturdayStr = saturday.toISOString().split('T')[0];
+          // No data from Sólides (outage): leave the day as it is
+          if (await syncPunches(saturdayStr, { skipNotifications: true }) > 0) await labelIncompletePunches(saturdayStr);
+        }
       } catch (error) {
         console.error('[scheduler] Second catch-up sync error:', error);
       }
@@ -144,7 +152,7 @@ export function startScheduler(): void {
     timeZone: 'America/Sao_Paulo',
   });
   jobs.push(saturdayExitReminderJob);
-  console.log('[scheduler] Saturday exit reminder: 11:50 (Sat) — standard units');
+  console.log('[scheduler] Saturday exit reminder: 11:50 (Sat) — whoever still leaves at 12:00');
 
   // Saturday exit reminder at 13:50 for units that work until 14:00
   const saturdayLateExitReminderJob = CronJob.from({
@@ -160,7 +168,7 @@ export function startScheduler(): void {
     timeZone: 'America/Sao_Paulo',
   });
   jobs.push(saturdayLateExitReminderJob);
-  console.log('[scheduler] Saturday late exit reminder: 13:50 (Sat) — Loja Palmeira dos Indios, Loja Penedo');
+  console.log('[scheduler] Saturday late exit reminder: 13:50 (Sat) — whoever leaves at 14:00');
 
   // Lunch return reminder check every 5 minutes, 12:00-16:55, Mon-Fri. Lunch is 1h36 since
   // 14/12/2026 (a 12:00 lunch is reminded at 13:26), but 1h in the teams of João Antonio, Erick Café,

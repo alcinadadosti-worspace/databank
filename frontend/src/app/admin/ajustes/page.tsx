@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { getReviewedJustifications, deleteJustification, deleteMultipleJustifications, getReviewedPunchAdjustments, deletePunchAdjustment, getNoPunchDecisions, type JustificationFull, type PunchAdjustmentFull, type DailyRecord } from '@/lib/api';
-import { formatDate, formatDateTime, daysAgo, todayISO, adjustmentTypeLabel } from '@/lib/utils';
+import LoadError from '@/components/LoadError';
+import { classificationLabel, formatDate, formatDateTime, daysAgo, todayISO, adjustmentTypeLabel, punchColumns } from '@/lib/utils';
 import { exportJustificationsToPDF, exportPunchAdjustmentsToPDF } from '@/lib/pdf-export';
 import * as XLSX from 'xlsx';
 
@@ -49,8 +50,15 @@ export default function AdminAjustes() {
   const [expandedManagers, setExpandedManagers] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<number | null>(null);
 
+  const [loadError, setLoadError] = useState('');
+  const [noPunchError, setNoPunchError] = useState('');
+  const noPunchSeq = useRef(0);
+
   async function loadJustifications() {
+    const seq = ++noPunchSeq.current;
     setLoading(true);
+    setLoadError('');
+    setNoPunchError('');
     try {
       const [justData, adjData, noPunchData] = await Promise.all([
         getReviewedJustifications(),
@@ -59,7 +67,7 @@ export default function AdminAjustes() {
       ]);
       setJustifications(justData.justifications);
       setPunchAdjustments(adjData.adjustments);
-      setNoPunchDecisions(noPunchData.records);
+      if (seq === noPunchSeq.current) setNoPunchDecisions(noPunchData.records);
       // Expand all managers by default
       const managers = new Set([
         ...justData.justifications.map(j => j.leader_name || 'Sem Gestor'),
@@ -67,8 +75,9 @@ export default function AdminAjustes() {
         ...noPunchData.records.map(r => r.leader_name || 'Sem Gestor'),
       ]);
       setExpandedManagers(managers);
-    } catch (error) {
-      console.error('Failed to load data:', error);
+    } catch (err) {
+      console.error('Failed to load data:', err);
+      setLoadError((err as Error).message || 'erro de comunicação');
     } finally {
       setLoading(false);
     }
@@ -80,9 +89,17 @@ export default function AdminAjustes() {
 
   // Reload no-punch decisions when date range changes
   useEffect(() => {
+    if (!startDate || !endDate) return; // date being typed
+    const seq = ++noPunchSeq.current;
+    setNoPunchError('');
     getNoPunchDecisions(startDate, endDate)
-      .then(data => setNoPunchDecisions(data.records))
-      .catch(err => console.error('Failed to load no-punch decisions:', err));
+      .then(data => { if (seq === noPunchSeq.current) setNoPunchDecisions(data.records); })
+      .catch(err => {
+        console.error('Failed to load no-punch decisions:', err);
+        if (seq !== noPunchSeq.current) return;
+        setNoPunchDecisions([]);
+        setNoPunchError((err as Error).message || 'erro de comunicação');
+      });
   }, [startDate, endDate]);
 
   // Filter justifications by status and date
@@ -175,6 +192,52 @@ export default function AdminAjustes() {
     }
   }
 
+  /** Manager, employee, then date — on the ISO date: DD/MM/YYYY as text puts 02/01/2027 before 28/12/2026 */
+  function sortForExport<T extends { leader_name?: string; employee_name?: string; date: string }>(items: T[]): T[] {
+    return [...items].sort((a, b) =>
+      (a.leader_name || 'Sem Gestor').localeCompare(b.leader_name || 'Sem Gestor')
+      || (a.employee_name || '').localeCompare(b.employee_name || '')
+      || a.date.localeCompare(b.date));
+  }
+
+  function saveSheet(rows: Record<string, string | number>[], sheet: string, filePrefix: string) {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = Object.keys(rows[0]).map(key => ({
+      wch: Math.min(40, Math.max(key.length, ...rows.map(r => String(r[key]).length)) + 2),
+    }));
+    XLSX.utils.book_append_sheet(wb, ws, sheet);
+    XLSX.writeFile(wb, `${filePrefix}_${startDate}_a_${endDate}.xlsx`);
+  }
+
+  function exportAdjustmentsToExcel() {
+    saveSheet(sortForExport(filteredAdjustments as (PunchAdjustmentFull & { leader_name?: string })[]).map(a => ({
+      'Gestor': a.leader_name || 'Sem Gestor',
+      'Colaborador': a.employee_name || '-',
+      'Data': formatDate(a.date),
+      'Tipo': adjustmentTypeLabel(a.type),
+      'Entrada': a.corrected_punch_1 || a.current_punch_1 || '-',
+      'Intervalo': a.corrected_punch_2 || a.current_punch_2 || '-',
+      'Retorno': a.corrected_punch_3 || a.current_punch_3 || '-',
+      'Saida': a.corrected_punch_4 || a.current_punch_4 || '-',
+      'Motivo': a.reason || '-',
+      'Status': a.status === 'approved' ? 'Aprovado' : a.status === 'rejected' ? 'Rejeitado' : 'Pendente',
+      'Comentario Gestor': a.manager_comment || '-',
+      'Revisado por': a.reviewed_by || '-',
+      'Data Revisao': a.reviewed_at ? formatDateTime(a.reviewed_at) : '-',
+    })), 'Pontos Incompletos', 'pontos_incompletos');
+  }
+
+  function exportNoPunchToExcel() {
+    saveSheet(sortForExport(noPunchDecisions).map(r => ({
+      'Gestor': r.leader_name || 'Sem Gestor',
+      'ID': r.employee_id,
+      'Colaborador': r.employee_name || '-',
+      'Data': formatDate(r.date),
+      'Decisao': classificationLabel(r.classification),
+    })), 'Ausencias', 'ausencias');
+  }
+
   function exportToExcel() {
     if (filtered.length === 0) {
       alert('Nenhuma justificativa para exportar');
@@ -182,7 +245,7 @@ export default function AdminAjustes() {
     }
 
     // Prepare data for Excel
-    const excelData = filtered.map(j => {
+    const excelData = sortForExport(filtered).map(j => {
       const saturday = isSaturday(j.date);
       return {
         'Gestor': j.leader_name || 'Sem Gestor',
@@ -191,9 +254,9 @@ export default function AdminAjustes() {
         'Data': formatDate(j.date),
         'Dia': saturday ? 'Sabado' : 'Semana',
         'Entrada': j.punch_1 || '-',
-        'Intervalo': saturday ? '-' : (j.punch_2 || '-'),
-        'Retorno': saturday ? '-' : (j.punch_3 || '-'),
-        'Saida': saturday ? (j.punch_2 || '-') : (j.punch_4 || '-'),
+        'Intervalo': punchColumns(j, saturday).intervalo,
+        'Retorno': punchColumns(j, saturday).retorno,
+        'Saida': punchColumns(j, saturday).saida,
         'Classificacao': j.classification === 'late' ? 'Atraso' :
                          j.classification === 'overtime' ? 'Hora Extra' : 'Normal',
         'Diferenca (min)': j.difference_minutes ?? '-',
@@ -204,13 +267,6 @@ export default function AdminAjustes() {
         'Revisado por': j.reviewed_by || '-',
         'Data Revisao': j.reviewed_at ? formatDateTime(j.reviewed_at) : '-',
       };
-    });
-
-    // Sort by manager, then employee, then date
-    excelData.sort((a, b) => {
-      if (a['Gestor'] !== b['Gestor']) return a['Gestor'].localeCompare(b['Gestor']);
-      if (a['Colaborador'] !== b['Colaborador']) return a['Colaborador'].localeCompare(b['Colaborador']);
-      return a['Data'].localeCompare(b['Data']);
     });
 
     // Create workbook and worksheet
@@ -330,8 +386,8 @@ export default function AdminAjustes() {
               }
             }}
             className="btn-secondary text-sm flex items-center gap-1"
-            disabled={loading || (activeTab === 'justifications' ? filtered.length === 0 : filteredAdjustments.length === 0)}
-            title="Exportar para PDF"
+            disabled={loading || activeTab === 'no_punch' || (activeTab === 'justifications' ? filtered.length === 0 : filteredAdjustments.length === 0)}
+            title={activeTab === 'no_punch' ? 'Ausências: use o Excel' : 'Exportar para PDF'}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -340,9 +396,9 @@ export default function AdminAjustes() {
             PDF
           </button>
           <button
-            onClick={exportToExcel}
+            onClick={activeTab === 'justifications' ? exportToExcel : activeTab === 'punch_adjustments' ? exportAdjustmentsToExcel : exportNoPunchToExcel}
             className="btn-secondary text-sm flex items-center gap-1"
-            disabled={loading || filtered.length === 0}
+            disabled={loading || (activeTab === 'justifications' ? filtered : activeTab === 'punch_adjustments' ? filteredAdjustments : noPunchDecisions).length === 0}
             title="Exportar para Excel"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -427,7 +483,9 @@ export default function AdminAjustes() {
         </div>
       </div>
 
-      {loading ? (
+      {!loading && (loadError || (activeTab === 'no_punch' && noPunchError)) ? (
+        <LoadError message={loadError || noPunchError} onRetry={loadJustifications} />
+      ) : loading ? (
         <p className="text-sm text-text-tertiary">Carregando...</p>
       ) : activeTab === 'justifications' ? (
         filtered.length === 0 ? (
@@ -592,15 +650,15 @@ export default function AdminAjustes() {
                                     </td>
                                     {/* Intervalo */}
                                     <td className="px-2 py-2 font-mono text-text-secondary">
-                                      {saturday ? <span className="text-text-muted">-</span> : (j.punch_2 || '-')}
+                                      {punchColumns(j, saturday).intervalo}
                                     </td>
                                     {/* Retorno */}
                                     <td className="px-2 py-2 font-mono text-text-secondary">
-                                      {saturday ? <span className="text-text-muted">-</span> : (j.punch_3 || '-')}
+                                      {punchColumns(j, saturday).retorno}
                                     </td>
                                     {/* Saida */}
                                     <td className="px-2 py-2 font-mono text-text-secondary">
-                                      {saturday ? (j.punch_2 || '-') : (j.punch_4 || '-')}
+                                      {punchColumns(j, saturday).saida}
                                     </td>
                                     {/* Resultado */}
                                     <td className="px-2 py-2">

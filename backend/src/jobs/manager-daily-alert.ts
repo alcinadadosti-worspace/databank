@@ -33,6 +33,9 @@ async function hasFreshPunchData(dates: string[], context: string, allowEmpty = 
   return true;
 }
 
+/** Avisos desligados de 18/12 a 29/12/2026: ao religar, o usuário pediu só de 28/12 em diante (nada anterior nos resumos) */
+export const ALERTS_FROM = '2026-12-28';
+
 /** Classifications the sync computes from complete punches (as opposed to decisions) */
 const COMPUTED_CLASSIFICATIONS = new Set(['normal', 'late', 'overtime']);
 
@@ -148,6 +151,18 @@ export async function checkPreviousDayRecords(): Promise<void> {
           // Worked the previous day → resting today → no alerts
           continue;
         }
+        // Nobody worked the previous day (store closed): the rotation is told by who punched today
+        if (countPunches(recordsByEmpId.get(employee.id)) === 0) {
+          const others = allEmployees.filter(e => e.id !== employee.id && isLojaSustentavelEmployee(e));
+          const someoneWorked = others.some(e => countPunches(recordsByEmpId.get(e.id)) > 0);
+          if (someoneWorked) {
+            let closedBefore = true;
+            for (const other of others) {
+              if ((await queries.getDailyRecord(other.id, prevDateStr))?.punch_1) { closedBefore = false; break; }
+            }
+            if (closedBefore) continue;
+          }
+        }
       }
 
       const record = recordsByEmpId.get(employee.id);
@@ -164,7 +179,6 @@ export async function checkPreviousDayRecords(): Promise<void> {
       const punchCount = countPunches(record);
       // Sábado ou turno de domingo lançado no cadastro: entrada e saída
       const isShortDay = isSaturday || getSundayShiftMinutes(employee, date) !== null;
-      const expectedPunches = getExpectedPunches(isShortDay, employee);
 
       // Case 1: No record or no punches → sem_registro, notify manager
       if (punchCount === 0) {
@@ -175,11 +189,11 @@ export async function checkPreviousDayRecords(): Promise<void> {
         continue;
       }
 
-      // Case 2: Incomplete punches → ajuste, notify employee
-      if (punchCount < expectedPunches) {
+      // Case 2: Incomplete punches (on a straight shift, also a break return without the exit) → ajuste, notify employee
+      const missingPunches = record ? queries.computeMissingPunchesForRecord(record, employee) : [];
+      if (missingPunches.length > 0) {
         if (record) {
           await queries.updateRecordClassification(record.id, 'ajuste');
-          const missingPunches = getMissingPunches(record, isShortDay, employee);
           await sendMissingPunchNotification(employee, record, date, missingPunches);
         }
         continue;
@@ -217,28 +231,28 @@ export async function checkPreviousDayRecords(): Promise<void> {
   }
 }
 
+/**
+ * Nobody checks Saturday at 10:00 (Monday's check looks at Sunday), so a forgotten Saturday exit had no
+ * label and never reached the gestor's "sem ajuste" list. Labels it "Ajuste" WITHOUT any Slack message.
+ */
+export async function labelIncompletePunches(date: string): Promise<number> {
+  const employees = new Map((await queries.getAllEmployees()).map(e => [e.id, e]));
+  let labelled = 0;
+  for (const record of await queries.getDailyRecordsByDate(date)) {
+    const employee = employees.get(record.employee_id);
+    if (!employee || employee.no_punch_required || record.classification || countPunches(record) === 0) continue;
+    if (!(await queries.isWorkingDayForEmployee(date, employee))) continue;
+    if (queries.computeMissingPunchesForRecord(record, employee).length === 0) continue;
+    await queries.updateRecordClassification(record.id, 'ajuste');
+    labelled++;
+  }
+  if (labelled > 0) console.log(`[incomplete-punches] ${date}: ${labelled} record(s) labelled "ajuste"`);
+  return labelled;
+}
+
 function countPunches(record: queries.DailyRecord | undefined): number {
   if (!record) return 0;
   return [record.punch_1, record.punch_2, record.punch_3, record.punch_4].filter(Boolean).length;
-}
-
-function getExpectedPunches(isSaturday: boolean, employee: queries.EmployeeWithLeader): number {
-  if (employee.is_apprentice || employee.is_intern || isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee)) return 2;
-  return isSaturday ? 2 : 4;
-}
-
-function getMissingPunches(record: queries.DailyRecord, isSaturday: boolean, employee?: queries.EmployeeWithLeader): string[] {
-  const missing: string[] = [];
-  if (!record.punch_1) missing.push('Entrada');
-  const isTwoPunch = isSaturday || (employee && (isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee)));
-  if (isTwoPunch) {
-    if (!record.punch_2) missing.push('Saída');
-  } else {
-    if (!record.punch_2) missing.push('Intervalo');
-    if (!record.punch_3) missing.push('Retorno');
-    if (!record.punch_4) missing.push('Saída');
-  }
-  return missing;
 }
 
 /**
@@ -251,6 +265,8 @@ export async function runDailyChecks(): Promise<void> {
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
   const date = yesterday.toISOString().split('T')[0];
+
+  if (date < ALERTS_FROM) return;
 
   const workingDay = await queries.isWorkingDayAsync(date);
   const yesterdayDow = new Date(date + 'T12:00:00Z').getUTCDay();
@@ -359,7 +375,7 @@ export async function sendWeeklyManagerAlerts(): Promise<void> {
       const dayOfWeek = d.getDay();
 
       // Skip Sundays (0)
-      if (dayOfWeek !== 0) {
+      if (dayOfWeek !== 0 && dateStr >= ALERTS_FROM) {
         const isWorkingDay = await queries.isWorkingDayAsync(dateStr);
         if (isWorkingDay) {
           dates.push(dateStr);

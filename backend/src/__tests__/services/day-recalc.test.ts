@@ -1,5 +1,5 @@
 import * as queries from '../../models/queries';
-import { recalculateDay, refreshStoredDays } from '../../services/day-recalc';
+import { recalculateDay, recalculateEditedDay, refreshStoredDays } from '../../services/day-recalc';
 import { calculateDailyHoursForEmployee } from '../../services/hours-calculator';
 
 jest.mock('../../models/queries', () => ({
@@ -11,6 +11,8 @@ jest.mock('../../models/queries', () => ({
   getEmployeeRecordsInRange: jest.fn(),
   getEmployeeById: jest.fn(),
   updateDailyRecordPunches: jest.fn(),
+  isWorkingDayForEmployee: jest.fn(),
+  computeMissingPunchesForRecord: jest.fn(),
 }));
 
 const q = queries as jest.Mocked<typeof queries>;
@@ -31,6 +33,8 @@ beforeEach(() => {
   q.getEmployeesOnFolga.mockResolvedValue(new Map());
   q.getMedicalLeaveCoverage.mockResolvedValue(new Map());
   q.getEmployeeById.mockResolvedValue(EMP as any);
+  q.isWorkingDayForEmployee.mockResolvedValue(true);
+  q.computeMissingPunchesForRecord.mockImplementation(jest.requireActual('../../models/queries').computeMissingPunchesForRecord);
 });
 
 function atestado(fullDay: boolean, hoursOff = 0) {
@@ -197,4 +201,36 @@ describe('refreshStoredDays', () => {
     q.getEmployeeRecordsInRange.mockResolvedValue([record({ punch_1: '08:00', punch_2: '12:00', punch_3: '14:00', punch_4: '18:00', classification: 'normal', total_worked_minutes: 480, difference_minutes: 0 })] as any);
     expect(await refreshStoredDays(EMP.id, WEEKDAY, WEEKDAY)).toBe(0);
   });
+});
+
+describe('recalculateEditedDay', () => {
+  const NONE = { punch1: null, punch2: null, punch3: null, punch4: null };
+  it('a past day still incomplete goes back to Ajuste instead of losing its label', async () => {
+    expect((await recalculateEditedDay({ ...FULL_DAY, punch4: null }, WEEKDAY, EMP, 'ajuste')).classification).toBe('ajuste');
+    expect((await recalculateEditedDay(HALF_DAY, WEEKDAY, EMP, 'late')).classification).toBe('ajuste');
+  });
+  it('writing only the reason keeps Falta/Sem registro/Atestado, and an unlabelled day stays so', async () => {
+    for (const c of ['falta', 'sem_registro', 'atestado_medico', null]) {
+      expect((await recalculateEditedDay(NONE, WEEKDAY, EMP, c)).classification).toBe(c);
+    }
+    expect((await recalculateEditedDay(NONE, WEEKDAY, EMP, 'late')).classification).toBe('sem_registro');
+  });
+  it("a day the person doesn't work, or an intern's 2-punch day, is not turned into Ajuste", async () => {
+    expect((await recalculateEditedDay(HALF_DAY, WEEKDAY, { ...EMP, is_intern: true } as any, null)).classification).toBeNull();
+    q.isWorkingDayForEmployee.mockResolvedValue(false);
+    expect((await recalculateEditedDay(HALF_DAY, WEEKDAY, EMP, null)).classification).toBeNull();
+  });
+  it('a complete day is just calculated; a holiday stays without label', async () => {
+    expect((await recalculateEditedDay(FULL_DAY, WEEKDAY, EMP, 'ajuste')).classification).toBe('normal');
+    q.isWorkingDayAsync.mockResolvedValue(false);
+    expect((await recalculateEditedDay(HALF_DAY, WEEKDAY, EMP, 'ajuste')).classification).toBeNull();
+  });
+});
+
+it('removing a partial folga reopens the short day as Ajuste (it stayed "Normal")', async () => {
+  q.getEmployeeRecordsInRange.mockResolvedValue([
+    { id: 1, employee_id: EMP.id, date: WEEKDAY, punch_1: '08:00', punch_2: '12:00', punch_3: null, punch_4: null, classification: 'normal', total_worked_minutes: 240, difference_minutes: 0 },
+  ] as any);
+  expect(await refreshStoredDays(EMP.id, WEEKDAY, WEEKDAY)).toBe(1);
+  expect(q.updateDailyRecordPunches.mock.calls[0].slice(5, 8)).toEqual([null, null, 'ajuste']);
 });

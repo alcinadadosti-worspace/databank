@@ -39,7 +39,7 @@ export default function TransferEmployeeModal({ employee, onClose, onSaved }: {
   const [leaderId, setLeaderId] = useState(0);
   const [unitName, setUnitName] = useState('');
   const [secondaryId, setSecondaryId] = useState(0);
-  const [saturday, setSaturday] = useState<ImportSaturday>('ate_12');
+  const [saturday, setSaturday] = useState<ImportSaturday>('ate_14');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -128,7 +128,7 @@ export default function TransferEmployeeModal({ employee, onClose, onSaved }: {
   }
 
   const saturdayOptions = (Object.keys(SATURDAY_LABELS) as ImportSaturday[])
-    .filter(s => current?.journey !== 'aprendiz' || s !== 'ate_14');
+    .filter(s => s !== (current?.journey === 'aprendiz' ? 'ate_14' : 'ate_12')); // até 12h: só aprendiz
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -152,7 +152,7 @@ export default function TransferEmployeeModal({ employee, onClose, onSaved }: {
               <p>Hoje: <span className="text-text-primary">{current.leader_name ?? '—'}</span>{current.card ? ` · ${current.card}` : ''}</p>
               <p className="text-xs text-text-muted">
                 Substituto: {current.secondary_approver_id ? leaderName(current.secondary_approver_id) ?? `gestor ${current.secondary_approver_id}` : 'nenhum'}
-                {' · '}Sábado: {SATURDAY_SHORT[current.saturday]}
+                {' · '}Sábado: {saturdayLocked ? 'rodízio de 12h' : SATURDAY_SHORT[current.saturday]}
                 {' · '}Jornada: {JOURNEY_SHORT[current.journey]}
                 {current.no_punch_required ? ' · não bate ponto' : ''}
               </p>
@@ -210,7 +210,7 @@ export default function TransferEmployeeModal({ employee, onClose, onSaved }: {
                   {saturdayOptions.map(s => <option key={s} value={s}>{SATURDAY_LABELS[s]}</option>)}
                 </select>
               )}
-              {!saturdayLocked && defaults && defaults.saturday !== saturday && (
+              {!saturdayLocked && current.journey !== 'aprendiz' && defaults && defaults.saturday !== saturday && (
                 <p className="text-xs text-amber-500 mt-1">
                   A maioria de {cardAfter} {defaults.saturday === 'nao_trabalha' ? 'não trabalha sábado' : `trabalha sábado ${SATURDAY_SHORT[defaults.saturday]}`}. Confira antes de salvar.
                 </p>

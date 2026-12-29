@@ -60,7 +60,9 @@ async function apiFetch<T>(endpoint: string, options?: RequestInit & { authType?
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ error: 'Request failed' }));
-    throw new Error(error.error || `HTTP ${res.status}`);
+    // Validation errors carry the actual reason in details ("Dados invalidos" alone says nothing)
+    const reason = Array.isArray(error.details) ? error.details[0]?.message : undefined;
+    throw new Error(reason || error.error || `HTTP ${res.status}`);
   }
 
   return res.json();
@@ -743,7 +745,16 @@ export async function getUnitRecords(date: string) {
 
 // ─── Record Editing ───────────────────────────────────────────
 
+/** The punches the page had loaded: the server applies only what the person changed */
+export interface OriginalPunches {
+  punch_1: string | null;
+  punch_2: string | null;
+  punch_3: string | null;
+  punch_4: string | null;
+}
+
 export interface EditRecordData {
+  original_punches: OriginalPunches;
   punch_1: string | null;
   punch_2: string | null;
   punch_3: string | null;
@@ -1014,6 +1025,7 @@ export async function approvePunchAdjustment(
     corrected_punch_2?: string | null;
     corrected_punch_3?: string | null;
     corrected_punch_4?: string | null;
+    original_punches: OriginalPunches;
   }
 ) {
   return apiFetch<{ success: boolean; message: string }>(`/api/punch-adjustments/${adjustmentId}/approve`, {
@@ -1080,6 +1092,7 @@ export async function forceReviewPunchAdjustment(
     corrected_punch_2?: string | null;
     corrected_punch_3?: string | null;
     corrected_punch_4?: string | null;
+    original_punches: OriginalPunches;
   }
 ) {
   return apiFetch<{ success: boolean; adjustmentId: number }>(

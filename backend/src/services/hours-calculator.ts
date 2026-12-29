@@ -1,4 +1,5 @@
 import { WORK_SCHEDULE, HourClassification, isSaturday, isWorkingDay, isHoliday, getExpectedMinutes, getSaturdayMinutes, getSundayShiftMinutes, isLojaSustentavelEmployee, getLojaSustentavelExpectedMinutes, isNoLunchEmployee, type ScheduleProfile } from '../config/constants';
+import { shortDayWorkedMinutes } from './short-day';
 
 export interface PunchSet {
   punch1: string | null; // Entry
@@ -45,9 +46,9 @@ function timeToMinutes(time: string): number {
  *   (getExpectedMinutes / getStandardWeekdayMinutes)
  *
  * Saturdays:
- *   Requires 2 punches (punch1 and punch2)
- *   Total = punch2 - punch1
- *   Expected = 240 min (4h)
+ *   Requires 2 punches (entry and exit); with the break punched too, 4
+ *   Total = sum of the periods (short-day.ts)
+ *   Expected = 240 min (4h) until 27/12/2026; 360 min (6h, 08:00–14:00) from 28/12/2026 (getSaturdayMinutes)
  *
  * Classification:
  *   - |difference| <= 10 → normal
@@ -73,13 +74,11 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   const minutesOff = options?.minutesOff ?? 0;
 
   if (isLojasSustentavel) {
-    if (!punches.punch1 || !punches.punch2) return null;
+    const totalWorkedMinutes = shortDayWorkedMinutes(punches.punch1, punches.punch2, punches.punch3, punches.punch4);
+    if (totalWorkedMinutes === null) return null;
     const expectedMins = Math.max(0, (options?.expectedMinutes !== undefined
       ? options.expectedMinutes
       : (date ? getLojaSustentavelExpectedMinutes(date) : 720)) - minutesOff);
-    const p1 = timeToMinutes(punches.punch1);
-    const p2 = timeToMinutes(punches.punch2);
-    const totalWorkedMinutes = p2 - p1;
     const differenceMinutes = totalWorkedMinutes - expectedMins;
     let classification: HourClassification;
     if (Math.abs(differenceMinutes) <= WORK_SCHEDULE.TOLERANCE_MINUTES) classification = 'normal';
@@ -96,7 +95,7 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   if (sundayShift !== null) {
     expectedMinutes = sundayShift;
   } else if (isSat) {
-    // Saturday: use per-employee schedule (defaults to 240 min / 12:00)
+    // Saturday: use per-employee schedule (6h / 14:00 since 28/12/2026)
     expectedMinutes = getSaturdayMinutes(subject, date);
   } else if (options?.expectedMinutes !== undefined) {
     expectedMinutes = options.expectedMinutes;
@@ -107,16 +106,10 @@ export function calculateDailyHours(punches: PunchSet, options?: CalculationOpti
   }
   expectedMinutes = Math.max(0, expectedMinutes - minutesOff);
 
-  // Saturday, worked Sunday, Apprentice, or no-lunch employee: only need 2 punches (entry and exit)
+  // Saturday, worked Sunday, Apprentice, or no-lunch employee: only need entry and exit (plus the break, if punched)
   if (isSat || sundayShift !== null || isApprentice || isNoLunch) {
-    if (!punches.punch1 || !punches.punch2) {
-      return null;
-    }
-
-    const p1 = timeToMinutes(punches.punch1);
-    const p2 = timeToMinutes(punches.punch2);
-
-    const totalWorkedMinutes = p2 - p1;
+    const totalWorkedMinutes = shortDayWorkedMinutes(punches.punch1, punches.punch2, punches.punch3, punches.punch4);
+    if (totalWorkedMinutes === null) return null;
     const differenceMinutes = totalWorkedMinutes - expectedMinutes;
 
     let classification: HourClassification;
@@ -197,6 +190,7 @@ export interface EmployeeScheduleInfo {
   is_apprentice?: boolean;
   expected_daily_minutes?: number;
   schedule_overrides?: Record<string, number>;
+  works_saturday?: boolean | null;
   saturday_minutes?: number | null;
   schedule_type?: string | null;
   escala_5x2?: Record<string, string> | null;

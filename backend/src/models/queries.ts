@@ -1,5 +1,6 @@
 import { getDb, COLLECTIONS, getNextId } from './database';
 import { FieldValue } from 'firebase-admin/firestore';
+import { missingShortDayPunches } from '../services/short-day';
 
 // Helper: convert Firestore doc to plain object with id
 function docToObj<T>(doc: FirebaseFirestore.DocumentSnapshot): T | undefined {
@@ -24,6 +25,7 @@ const CACHE_TTL = {
   LEADERS: 30 * 60 * 1000,      // 30 minutes - rarely changes; API writes invalidate immediately
   EMPLOYEES: 30 * 60 * 1000,    // 30 minutes - rarely changes; API writes invalidate immediately.
                                 // Direct Firestore edits (scripts) take up to this long to show.
+  HOLIDAYS: 30 * 60 * 1000,     // 30 minutes - API writes invalidate immediately
   RECORDS: 2 * 60 * 1000,       // 2 minutes - changes more often
   JUSTIFICATIONS: 2 * 60 * 1000, // 2 minutes
   UNITS: 1 * 60 * 1000,         // 1 minute - for presence data (today)
@@ -58,6 +60,7 @@ function invalidateCache(pattern?: string) {
 
 // Legacy cache variables for compatibility
 let leadersCache: Leader[] | null = null;
+let leadersCacheExpiry = 0;
 let employeesCache: EmployeeWithLeader[] | null = null;
 
 function invalidateCaches() {
@@ -77,9 +80,10 @@ function invalidateCaches() {
 export const HIDDEN_LEADER_IDS: readonly number[] = [4, 14, 16];
 
 export async function getAllLeaders(): Promise<Leader[]> {
-  if (leadersCache) return leadersCache;
+  if (leadersCache && Date.now() < leadersCacheExpiry) return leadersCache;
   const snap = await getDb().collection(COLLECTIONS.LEADERS).orderBy('name').get();
   leadersCache = docsToArray<Leader>(snap);
+  leadersCacheExpiry = Date.now() + CACHE_TTL.LEADERS;
   return leadersCache;
 }
 
@@ -952,13 +956,24 @@ export async function upsertDailyRecord(
 
   if (existing.exists) {
     const prev = existing.data() || {};
+    // A punch corrected by hand after the sync had read this record: the correction stays, and the
+    // hours computed without it are dropped (the next sync recalculates with it).
+    const manual = new Set<string>(Array.isArray(prev.manual_punches) ? prev.manual_punches : []);
+    const incoming: Record<string, string | null> = { punch_1: punch1, punch_2: punch2, punch_3: punch3, punch_4: punch4 };
+    const punches: Record<string, string | null> = {};
+    for (const [field, value] of Object.entries(incoming)) {
+      const stored = prev[field] ?? null;
+      if (manual.has(field) && value !== stored) {
+        totalWorkedMinutes = differenceMinutes = classification = null;
+        punches[field] = stored;
+      } else {
+        punches[field] = value ?? stored;
+      }
+    }
     // Never overwrite an existing value with null — keeps the last known good value
     // if Sólides returns incomplete data on a subsequent sync.
     await ref.update({
-      punch_1: punch1 ?? prev.punch_1 ?? null,
-      punch_2: punch2 ?? prev.punch_2 ?? null,
-      punch_3: punch3 ?? prev.punch_3 ?? null,
-      punch_4: punch4 ?? prev.punch_4 ?? null,
+      ...punches,
       total_worked_minutes: totalWorkedMinutes ?? prev.total_worked_minutes ?? null,
       difference_minutes: differenceMinutes ?? prev.difference_minutes ?? null,
       classification: classification ?? prev.classification ?? null,
@@ -2447,11 +2462,13 @@ export function isPartialHoliday(h: Holiday): boolean {
 }
 
 let holidaysCache: Holiday[] | null = null;
+let holidaysCacheExpiry = 0;
 
 export async function getAllHolidays(): Promise<Holiday[]> {
-  if (holidaysCache) return holidaysCache;
+  if (holidaysCache && Date.now() < holidaysCacheExpiry) return holidaysCache;
   const snap = await getDb().collection(COLLECTIONS.HOLIDAYS).orderBy('date', 'desc').get();
   holidaysCache = docsToArray<Holiday>(snap);
+  holidaysCacheExpiry = Date.now() + CACHE_TTL.HOLIDAYS; // scripts write straight to Firestore
   return holidaysCache;
 }
 
@@ -2913,6 +2930,15 @@ export async function getPunchAdjustmentByRecordId(recordId: number): Promise<Pu
   return snap.docs[0].data() as PunchAdjustmentRequest;
 }
 
+/** True when a new request makes no sense: one is still pending, or one was approved and the day is settled. A rejected one can be asked again. */
+export async function isAdjustmentAlreadyHandled(recordId: number): Promise<boolean> {
+  const snap = await getDb().collection(COLLECTIONS.PUNCH_ADJUSTMENTS)
+    .where('daily_record_id', '==', recordId).get();
+  const statuses = docsToArray<PunchAdjustmentRequest>(snap).map(a => a.status);
+  if (statuses.includes('pending')) return true;
+  return statuses.includes('approved') && (await getDailyRecordById(recordId))?.classification !== 'ajuste';
+}
+
 export async function deletePunchAdjustment(adjustmentId: number): Promise<boolean> {
   const snap = await getDb().collection(COLLECTIONS.PUNCH_ADJUSTMENTS)
     .where('id', '==', adjustmentId).limit(1).get();
@@ -3262,7 +3288,7 @@ export interface Folga {
   leader_id: number;
   date: string; // YYYY-MM-DD
   type: 'integral' | 'partial';
-  hours_off: number; // 8 for integral; 1–7 for weekday partial; 1–3 for Saturday partial
+  hours_off: number; // 8 for integral; 1–7 for weekday partial; 1–5 for Saturday partial (1–3 until 27/12/2026)
   notes: string | null;
   // Hour-bank compensation — the only kind some days accept (FOLGA_DAY_RULES); missing = false
   is_compensation?: boolean;
@@ -3648,15 +3674,12 @@ export function computeMissingPunchesForRecord(
 ): string[] {
   const isSat = isDateSaturday(record.date);
   const isTwoPunch = isSat || getSundayShiftMinutes(employee, record.date) !== null || !!employee.is_apprentice || !!employee.is_intern || isLojaSustentavelEmployee(employee) || isNoLunchEmployee(employee);
+  if (isTwoPunch) return missingShortDayPunches(record.punch_1, record.punch_2, record.punch_3, record.punch_4);
   const missing: string[] = [];
   if (!record.punch_1) missing.push('Entrada');
-  if (isTwoPunch) {
-    if (!record.punch_2) missing.push('Saída');
-  } else {
-    if (!record.punch_2) missing.push('Intervalo');
-    if (!record.punch_3) missing.push('Retorno');
-    if (!record.punch_4) missing.push('Saída');
-  }
+  if (!record.punch_2) missing.push('Intervalo');
+  if (!record.punch_3) missing.push('Retorno');
+  if (!record.punch_4) missing.push('Saída');
   return missing;
 }
 

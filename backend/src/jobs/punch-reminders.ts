@@ -1,6 +1,8 @@
 import * as queries from '../models/queries';
 import { sendPunchReminder } from '../slack/bot';
+import { notificationsPaused } from '../services/notification-switch';
 import { isSaturday, hasExtendedSaturday, isLojaSustentavelEmployee, isNoLunchEmployee, isBeforeAdmission, getLunchMinutes } from '../config/constants';
+import { missingShortDayPunches } from '../services/short-day';
 
 // Cache of employees on vacation for the current day
 let vacationEmployeesCache: Set<number> | null = null;
@@ -80,6 +82,7 @@ function markReminderSent(employeeId: number, type: string): void {
  * Each employee receives only ONE entry reminder per day.
  */
 export async function sendEntryReminders(): Promise<void> {
+  if (await notificationsPaused()) return; // nothing would be sent: spare the Firestore reads
   resetIfNewDay();
   const today = new Date().toISOString().split('T')[0];
 
@@ -132,6 +135,7 @@ export async function sendEntryReminders(): Promise<void> {
  * Each employee receives only ONE exit reminder per day.
  */
 export async function sendExitReminders(): Promise<void> {
+  if (await notificationsPaused()) return; // nothing would be sent: spare the Firestore reads
   resetIfNewDay();
   const today = new Date().toISOString().split('T')[0];
 
@@ -192,6 +196,7 @@ export async function sendExitReminders(): Promise<void> {
  * Each employee receives only ONE exit reminder per day.
  */
 export async function sendSaturdayExitReminders(): Promise<void> {
+  if (await notificationsPaused()) return; // nothing would be sent: spare the Firestore reads
   resetIfNewDay();
   const today = new Date().toISOString().split('T')[0];
 
@@ -225,7 +230,8 @@ export async function sendSaturdayExitReminders(): Promise<void> {
       if (emp.works_saturday === false) continue;
 
       const record = recordMap.get(emp.id);
-      if (record && record.punch_1 && !record.punch_2) {
+      // Entrada sem saída, ou volta da pausa sem saída
+      if (record?.punch_1 && missingShortDayPunches(record.punch_1, record.punch_2, record.punch_3, record.punch_4).includes('Saída')) {
         await sendPunchReminder(emp.slack_id, emp.name, 'exit', 10);
         markReminderSent(emp.id, 'exit_saturday');
         sent++;
@@ -243,6 +249,7 @@ export async function sendSaturdayExitReminders(): Promise<void> {
  * (e.g. Loja Palmeira dos Indios, Loja Penedo)
  */
 export async function sendSaturdayLateExitReminders(): Promise<void> {
+  if (await notificationsPaused()) return; // nothing would be sent: spare the Firestore reads
   resetIfNewDay();
   const today = new Date().toISOString().split('T')[0];
 
@@ -273,7 +280,8 @@ export async function sendSaturdayLateExitReminders(): Promise<void> {
       if (emp.works_saturday === false) continue;
 
       const record = recordMap.get(emp.id);
-      if (record && record.punch_1 && !record.punch_2) {
+      // Entrada sem saída, ou volta da pausa sem saída
+      if (record?.punch_1 && missingShortDayPunches(record.punch_1, record.punch_2, record.punch_3, record.punch_4).includes('Saída')) {
         await sendPunchReminder(emp.slack_id, emp.name, 'exit', 10);
         markReminderSent(emp.id, 'exit_saturday');
         sent++;
@@ -295,6 +303,7 @@ export async function sendSaturdayLateExitReminders(): Promise<void> {
  * Each employee receives only ONE lunch return reminder per day.
  */
 export async function checkLunchReturnReminders(): Promise<void> {
+  if (await notificationsPaused()) return; // nothing would be sent: spare the Firestore reads
   resetIfNewDay();
   const today = new Date().toISOString().split('T')[0];
 
@@ -327,6 +336,8 @@ export async function checkLunchReturnReminders(): Promise<void> {
       if (isLojaSustentavelEmployee(emp)) continue;
       // No-lunch employees don't have a lunch break either (punch_2 is their exit)
       if (isNoLunchEmployee(emp)) continue;
+      // Partial folga / hours of atestado: leaving at noon may already be the end of the day
+      if (folgaCache?.has(emp.id) || (leaveCache?.get(emp.id)?.hoursOff ?? 0) > 0) continue;
 
       const record = recordMap.get(emp.id);
       // Has gone to lunch but hasn't returned yet

@@ -55,7 +55,7 @@ export default function SolidesImportModal({ initialSolidesId, onClose, onSaved 
   const [slackChoice, setSlackChoice] = useState(''); // a suggested id, 'manual' or '' (no Slack)
   const [manualSlack, setManualSlack] = useState('');
   const [journey, setJourney] = useState<ImportJourney>('padrao');
-  const [saturday, setSaturday] = useState<ImportSaturday>('ate_12');
+  const [saturday, setSaturday] = useState<ImportSaturday>('ate_14');
   const [noPunch, setNoPunch] = useState(false);
   const [confirmHomonym, setConfirmHomonym] = useState(false);
   // Once the RH picks the journey or the Saturday, changing gestor/loja must not undo it
@@ -122,7 +122,7 @@ export default function SolidesImportModal({ initialSolidesId, onClose, onSaved 
     if (scheduleTouched) return;
     const d = card ? cardDefaults[card] : undefined;
     setJourney(d?.journey ?? 'padrao');
-    setSaturday(d?.saturday ?? 'ate_12');
+    setSaturday(d?.saturday ?? 'ate_14');
   }, [card, cardDefaults, scheduleTouched]);
 
   // Only entering/leaving "jovem aprendiz" moves the Saturday (apprentices don't work it);
@@ -133,13 +133,15 @@ export default function SolidesImportModal({ initialSolidesId, onClose, onSaved 
       setSaturday('nao_trabalha');
     } else if (journey === 'aprendiz') {
       const d = card ? cardDefaults[card] : undefined;
-      setSaturday(d && d.saturday !== 'nao_trabalha' ? d.saturday : 'ate_12');
+      setSaturday(d && d.saturday !== 'nao_trabalha' ? d.saturday : 'ate_14');
     }
+    // Loja Sustentável's card default is "até 12h", which nobody else can pick any more
+    if (next === 'padrao' || next === 'sem_almoco') setSaturday(s => (s === 'ate_12' ? 'ate_14' : s));
     setJourney(next);
   }
 
   const saturdayOptions = (Object.keys(SATURDAY_LABELS) as ImportSaturday[])
-    .filter(s => journey !== 'aprendiz' || s !== 'ate_14');
+    .filter(s => s !== (journey === 'aprendiz' ? 'ate_14' : 'ate_12')); // até 12h: só aprendiz
 
   const filtered = useMemo(() => {
     const key = normalize(search);
