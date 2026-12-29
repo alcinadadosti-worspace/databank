@@ -4,6 +4,8 @@ import { syncPunches } from '../../jobs/sync-punches';
 
 jest.mock('../../services/solides-api', () => ({ fetchPunches: jest.fn() }));
 jest.mock('../../slack/bot', () => ({ sendEmployeeAlert: jest.fn() }));
+// The real one reads Firestore over the network: slow machines hit the 5s test timeout
+jest.mock('../../services/notification-switch', () => ({ notificationsPaused: async () => false }));
 jest.mock('../../models/queries', () => ({
   getEmployeesOnFolga: jest.fn(),
   getMedicalLeaveCoverage: jest.fn(),

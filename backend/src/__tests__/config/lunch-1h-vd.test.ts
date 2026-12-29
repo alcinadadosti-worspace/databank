@@ -58,6 +58,19 @@ describe('almoço de 1h nos times do João Antonio, Erick Café, Ana Clara e Kel
     expect(getExpectedMinutes(MON, false, 240, { id: 47, leader_id: 1, name: 'Outra pessoa' })).toBe(504);
   });
 
+  it('lista de times de 29/12/2026: vale da semana de 28/12 em diante, sem mexer nos dias anteriores', () => {
+    const NEXT = '2027-02-02'; // semana sem escala lançada
+    for (const leader_id of [3, 7, 9, 10, 11, 12, 17, 18, 19, 20]) {
+      expect(getLunchMinutes({ id: 900, leader_id }, NEXT)).toBe(60);
+      expect(getExpectedMinutes('2026-12-28', false, 240, { id: 900, leader_id })).toBe(540);
+    }
+    for (const id of [16, 34, 45, 46]) expect(getLunchMinutes({ id, leader_id: 1 }, NEXT)).toBe(60);
+    expect(getLunchMinutes({ id: 65, leader_id: 13 }, NEXT)).toBe(60); // Tomás
+    expect(getLunchMinutes({ id: 71, leader_id: 13 }, NEXT)).toBe(96); // Letícia Belo
+    for (const leader_id of [2, 5, 6]) expect(getExpectedMinutes(NEXT, false, 240, { id: 900, leader_id })).toBe(504);
+    for (const leader_id of [10, 11, 12, 17, 19, 20]) expect(getLunchMinutes({ id: 900, leader_id }, '2026-12-22')).toBe(96);
+  });
+
   it('outros times e chamadas só com o nome seguem com 1h36 (504)', () => {
     expect(getExpectedMinutes(MON, false, 240, otherTeam)).toBe(504);
     expect(getExpectedMinutes(MON, false, 240, 'Bruna Candido de Lima')).toBe(504);

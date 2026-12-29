@@ -524,19 +524,32 @@ export const LUNCH_1H_LEADER_IDS: ReadonlySet<number> = new Set([3, 7, 9, 18]);
  * Ana Clara (45) e Erick Café (46) batem
  */
 export const LUNCH_1H_EMPLOYEE_IDS: ReadonlySet<number> = new Set([1, 45, 46, 129]);
+/**
+ * Lista de times do usuário (29/12/2026), valendo da semana de 28/12/2026 em diante: somam-se Kemilly (10),
+ * Taciane (11), Mariane (12), Tomás (17), Gessica (19) e Jordelle (20), e os cadastros da Gessica (16), da
+ * Jordelle (34) e do Tomás (65). Seguem com 1h36: Leidiane (6), Carlos Eduardo (5), Alberto (2) e o time do
+ * Michaell (13, a Letícia Belo).
+ */
+export const LUNCH_1H_MORE_TEAMS_START = '2026-12-28';
+export const LUNCH_1H_MORE_LEADER_IDS: ReadonlySet<number> = new Set([10, 11, 12, 17, 19, 20]);
+export const LUNCH_1H_MORE_EMPLOYEE_IDS: ReadonlySet<number> = new Set([16, 34, 65]);
 export const LUNCH_1H_MINUTES = 60;
 export const EXPECTED_DAILY_MINUTES_LUNCH_1H = 540;
 
 /**
  * Almoço de 1h nesse dia: a escala 5x2 da pessoa na semana decide (getWeekScale); sem escala
- * lançada, os times do João Antonio, Erick Café, Ana Clara e Keliany (e eles mesmos), desde 14/12/2026
+ * lançada, os times do João Antonio, Erick Café, Ana Clara e Keliany (e eles mesmos), desde 14/12/2026,
+ * e os de LUNCH_1H_MORE_LEADER_IDS desde 28/12/2026
  */
 export function hasOneHourLunch(subject: ScheduleSubject, dateStr: string): boolean {
   if (dateStr < LUNCH_1H_START || !subject || typeof subject === 'string') return false;
   const scale = getWeekScale(subject, dateStr);
   if (scale) return scale === 'semana';
-  return (subject.leader_id != null && LUNCH_1H_LEADER_IDS.has(Number(subject.leader_id)))
-    || (subject.id != null && LUNCH_1H_EMPLOYEE_IDS.has(Number(subject.id)));
+  const inList = (leaders: ReadonlySet<number>, people: ReadonlySet<number>) =>
+    (subject.leader_id != null && leaders.has(Number(subject.leader_id)))
+    || (subject.id != null && people.has(Number(subject.id)));
+  return inList(LUNCH_1H_LEADER_IDS, LUNCH_1H_EMPLOYEE_IDS)
+    || (dateStr >= LUNCH_1H_MORE_TEAMS_START && inList(LUNCH_1H_MORE_LEADER_IDS, LUNCH_1H_MORE_EMPLOYEE_IDS));
 }
 
 /** Minutos de almoço do dia (lembrete de volta do almoço): 1h nos times acima, 1h36 para os demais */
