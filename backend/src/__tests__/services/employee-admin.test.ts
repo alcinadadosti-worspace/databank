@@ -136,7 +136,7 @@ describe('buildEmployeeTransfer', () => {
     { id: 18, name: 'Keliany', slack_id: 'UKELIANY' },
     { id: 14, name: 'Rafaela (desligada)', slack_id: 'URAFAELA' },
     { id: 15, name: 'Suzana', slack_id: 'USUZANA' },
-    { id: 16, name: 'Sub-líder Marketing', slack_id: 'USUB' },
+    { id: 16, name: 'Sub-líder (oculto)', slack_id: 'USUB' },
   ];
   const tctx = (employee: Partial<TransferEmployee> = {}): TransferContext => ({
     employee: { ...SANDRA, ...employee } as TransferEmployee,
@@ -223,9 +223,10 @@ describe('buildEmployeeTransfer', () => {
   });
 
   it('a hidden gestor/substitute the person already has may stay, but is never newly chosen', () => {
-    // Under the merged Marketing sub-leader (16): only the Saturday changes, gestor kept
-    const keep = buildEmployeeTransfer({ leader_id: 16, saturday: 'nao_trabalha' }, tctx({ leader_id: 16 }));
-    expect(keep.ok && keep.update).toEqual({ works_saturday: false, saturday_minutes: 240 });
+    // Under a hidden gestor without a card (16): the gestor is kept
+    const keep = buildEmployeeTransfer({ leader_id: 16, unit_name: 'Loja Penedo', saturday: 'nao_trabalha' }, tctx({ leader_id: 16 }));
+    expect(keep.ok && keep.update).toMatchObject({ works_saturday: false, saturday_minutes: 240 });
+    expect(keep.ok && keep.update).not.toHaveProperty('leader_id');
     const keepSub = buildEmployeeTransfer({ leader_id: 3, secondary_approver_id: 14 }, tctx({ secondary_approver_id: 14 }));
     expect(keepSub.ok && keepSub.update).toEqual({ leader_id: 3, unit_name: null });
     expect(buildEmployeeTransfer({ leader_id: 16 }, tctx())).toMatchObject({ ok: false, status: 400 });

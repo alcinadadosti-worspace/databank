@@ -315,7 +315,7 @@ router.get('/employees', async (_req: Request, res: Response) => {
 
 /**
  * GET /api/admin/employee-cities - People whose card has two cities (Supervisoras de
- * base, Dados TI, Marketing) or no card at all, with the city the RH set; everyone else
+ * base, Dados TI, Inteligência Comercial) or no card at all, with the city the RH set; everyone else
  * takes their card's city on their own. city null = no municipal holiday until set.
  */
 router.get('/employee-cities', async (_req: Request, res: Response) => {

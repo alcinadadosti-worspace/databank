@@ -494,7 +494,7 @@ export default function AdminHolidays() {
 }
 
 /**
- * Cidade de quem está em equipe com duas cidades (Supervisoras de base, Dados TI, Marketing)
+ * Cidade de quem está em equipe com duas cidades (Supervisoras de base, Dados TI, Inteligência Comercial)
  * ou sem unidade. Os demais herdam a cidade da unidade sozinhos.
  */
 function EmployeeCitiesSection() {
@@ -530,7 +530,7 @@ function EmployeeCitiesSection() {
       <div>
         <h3 className="text-sm font-semibold text-text-primary">Cidade para os feriados municipais</h3>
         <p className="text-xs text-text-tertiary mt-1">
-          Supervisoras de base, Dados TI e Marketing atendem Penedo e Palmeira dos Índios, e algumas pessoas estão sem unidade. Escolha a cidade de cada uma para os feriados municipais. Os demais colaboradores seguem a cidade da unidade, sem precisar de nada (a Loja Sustentável abre nos feriados municipais).
+          Supervisoras de base, Dados TI e Inteligência Comercial atendem Penedo e Palmeira dos Índios, e algumas pessoas estão sem unidade. Escolha a cidade de cada uma para os feriados municipais. Os demais colaboradores seguem a cidade da unidade, sem precisar de nada (a Loja Sustentável abre nos feriados municipais).
         </p>
         {missing > 0 && (
           <p className="text-xs text-yellow-400 mt-1">

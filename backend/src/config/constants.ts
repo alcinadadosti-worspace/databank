@@ -181,7 +181,7 @@ export const UNIT_CITIES: Record<string, readonly City[]> = {
   'Gente e Cultura': ['Penedo'],
   'Logistica Palmeira dos Indios': ['Palmeira dos Índios'],
   'Logistica Penedo': ['Penedo'],
-  'Marketing': ['Penedo', 'Palmeira dos Índios'],
+  'Inteligência Comercial': ['Penedo', 'Palmeira dos Índios'],
 };
 
 /**

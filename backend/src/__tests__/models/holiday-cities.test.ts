@@ -63,8 +63,8 @@ const byId = (id: number) => mockEmployees.find(e => e.id === id)! as any;
 
 describe('cidade de cada pessoa', () => {
   it('every card of the app has its city', () => {
-    const cards = new Set<string>(Object.values(UNIT_OPTIONS_BY_LEADER).flat());
-    for (const leaderId of [2, 3, 5, 7, 9, 12, 13, 15, 17, 19, 20]) {
+    const cards = new Set<string>([...Object.values(UNIT_OPTIONS_BY_LEADER).flat(), 'Inteligência Comercial']);
+    for (const leaderId of [2, 3, 5, 7, 9, 12, 13, 17, 19, 20]) {
       const card = resolveUnitName({ name: '', leader_id: leaderId });
       expect(card).not.toBeNull();
       cards.add(card!);

@@ -1369,7 +1369,6 @@ const UNIT_NAMES_MAP: Record<number, string> = {
   12: 'Loja Penedo',                  // Mariane (came from Maria Taciane in Oct/2026)
   13: 'Financeiro/Administrativo',
   14: 'Gente e Cultura',
-  15: 'Marketing',
   17: 'Financeiro/Administrativo',    // Tomás - sub-líder do Financeiro
   18: 'Loja Palmeira dos Indios',     // Keliany (também Loja Sustentável Palmeira)
   19: 'Salão de vendas Penedo',       // Gessica - Ana Clara's old team since Nov/2026
@@ -1458,7 +1457,8 @@ export async function getReviewedJustifications(
       employee_name: emp?.name ?? '',
       leader_id: emp?.leader_id ?? 0,
       leader_name: emp?.leader_name ?? '',
-      unit_name: UNIT_NAMES_MAP[emp?.leader_id ?? 0] ?? 'Outro',
+      // Leidiane (6) also leads the store leaders: theirs is the store, not her card
+      unit_name: (emp?.leader_id === 6 ? resolveUnitName(emp) : UNIT_NAMES_MAP[emp?.leader_id ?? 0]) ?? 'Outro',
     };
   }).sort((a: any, b: any) => b.reviewed_at?.localeCompare(a.reviewed_at ?? '') ?? 0);
 
@@ -1577,7 +1577,9 @@ const UNIT_NAMES: Record<number, string> = {
   // 4: 'VD Palmeira dos Indios' - Jonathan left in Nov/2026: the supervisoras went to
   //    Erick (7) and the Salão de vendas Palmeira to Jordelle (20)
   5: 'Dados TI',
-  // 6: 'Canal Loja' - removed, leaders moved to their respective stores
+  // Leidiane: the old 'Marketing' (Suzana, 15) since Dec/2026. Only people with this unit_name are in
+  // the card: she also leads the store leaders, who show in their own stores
+  6: 'Inteligência Comercial',
   // Nov/2026 VD swap: each leader keeps their id and takes over the next team
   7: 'Supervisoras VD Palmeira',      // Erick Café - Jonathan's old team (was 'Supervisoras Penedo')
   9: 'Supervisoras VD Penedo',        // Ana Clara - Erick's old team (was 'Salão de vendas Penedo')
@@ -1586,7 +1588,6 @@ const UNIT_NAMES: Record<number, string> = {
   12: 'Loja Penedo',                  // Mariane (came from Maria Taciane in Oct/2026)
   13: 'Financeiro/Administrativo',    // Michaell — Tomás here; the RH team in 'Gente e Cultura' (UNIT_OPTIONS_BY_LEADER)
   // 14: 'Gente e Cultura' - Rafaela dismissed in Nov/2026, the card belongs to Michaell (13) now
-  15: 'Marketing',
   17: 'Financeiro/Administrativo',    // Tomás — the Financeiro team
   19: 'Salão de vendas Penedo',       // Gessica - Ana Clara's old team since Nov/2026
   20: 'Salão de vendas Palmeira dos Indios', // Jordelle - came out of Jonathan's team in Nov/2026
@@ -1702,18 +1703,18 @@ export const UNIT_CARD_LEADER: ReadonlyMap<string, number> = (() => {
   return result;
 })();
 
-/** The Marketing sub-leader's people show in the Marketing (15) card */
-const MERGED_INTO_LEADER: Record<number, number> = { 16: 15 };
+/** Old card names still stored in `unit_name` → the current name */
+const RENAMED_UNITS: Record<string, string> = { Marketing: 'Inteligência Comercial' };
 
 /**
  * Which card the RH must choose when importing someone for this gestor:
  * required for gestores with several cards (and for the channel heads 1 and 6,
- * who have no card of their own — the person would be invisible otherwise).
+ * whose people are spread over the cards — the person would be invisible otherwise).
  */
 export function unitChoicesForLeader(leaderId: number): { required: boolean; options: string[] } {
   const multi = UNIT_OPTIONS_BY_LEADER[leaderId];
   if (multi) return { required: true, options: [...multi] };
-  if (UNIT_NAMES[leaderId] || MERGED_INTO_LEADER[leaderId]) return { required: false, options: [] };
+  if (UNIT_NAMES[leaderId] && leaderId !== 6) return { required: false, options: [] };
   return { required: true, options: [...UNIT_CARD_LEADER.keys()].sort((a, b) => a.localeCompare(b)) };
 }
 
@@ -1729,7 +1730,6 @@ export function legacyUnitNameFor(emp: { name: string; leader_id: number | null 
   if (leaderId === 6) leaderId = STORE_LEADER_MAPPING[name] ?? null;
   else if (leaderId === 1) leaderId = VD_LEADER_MAPPING[name] ?? null;
   if (leaderId === null) return null;
-  leaderId = MERGED_INTO_LEADER[leaderId] ?? leaderId;
   switch (leaderId) {
     case 2:
       return LOGISTICA_PALMEIRA_EMPLOYEES.includes(name) ? 'Logistica Palmeira dos Indios' : 'Logistica Penedo';
@@ -1756,12 +1756,12 @@ export function legacyUnitNameFor(emp: { name: string; leader_id: number | null 
  * own gestor is: Mariane runs Loja Penedo and answers to Taciane (11) since Dec/2026.
  */
 export function explicitUnitNameFor(emp: { name?: string | null; leader_id: number | null; unit_name?: string | null }): string | null {
-  const unitName = emp.unit_name;
+  const unitName = emp.unit_name ? RENAMED_UNITS[emp.unit_name] ?? emp.unit_name : null;
   if (!unitName || emp.leader_id === null || emp.leader_id === undefined) return null;
   const cardLeader = UNIT_CARD_LEADER.get(unitName);
   if (cardLeader === undefined) return null;
   if (STORE_LEADER_MAPPING[(emp.name ?? '').toLowerCase()] === cardLeader) return unitName;
-  if (cardLeader === (MERGED_INTO_LEADER[emp.leader_id] ?? emp.leader_id)) return unitName;
+  if (cardLeader === emp.leader_id) return unitName;
   return unitChoicesForLeader(emp.leader_id).options.includes(unitName) ? unitName : null;
 }
 
@@ -1910,31 +1910,6 @@ export async function getUnitRecords(date: string): Promise<UnitData[]> {
     const leaderId = emp.leader_id;
     if (!grouped.has(leaderId)) grouped.set(leaderId, []);
     grouped.get(leaderId)!.push(emp);
-  }
-
-  // Merge Marketing sub-leader (16) into leader (15), dedup by slack_id
-  // Prefer the record that has punch data in recordMap
-  const marketing16 = grouped.get(16);
-  if (marketing16) {
-    const marketing15 = grouped.get(15) || [];
-    const merged = [...marketing15, ...marketing16];
-    const best = new Map<string, EmployeeWithLeader>();
-    for (const e of merged) {
-      const key = e.slack_id || `id_${e.id}`;
-      const existing = best.get(key);
-      if (!existing) {
-        best.set(key, e);
-      } else {
-        // Prefer the one that has a daily record
-        const existingHasRecord = recordMap.has(existing.id);
-        const newHasRecord = recordMap.has(e.id);
-        if (!existingHasRecord && newHasRecord) {
-          best.set(key, e);
-        }
-      }
-    }
-    grouped.set(15, [...best.values()]);
-    grouped.delete(16);
   }
 
   // Financeiro stays as two units: Tomás (17) leads the team and Michaell (13) only

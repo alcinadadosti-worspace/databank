@@ -184,7 +184,7 @@ export default function TransferEmployeeModal({ employee, onClose, onSaved }: {
                 </select>
                 <p className="text-xs text-text-muted mt-1">
                   {leader.kind === 'channel'
-                    ? 'Esse gestor é um canal e não tem unidade própria: escolha o card onde a pessoa aparece.'
+                    ? 'O time desse gestor fica em mais de uma unidade: escolha o card onde a pessoa aparece.'
                     : 'Esse gestor tem mais de uma unidade: é o card onde a pessoa vai aparecer.'}
                 </p>
               </div>

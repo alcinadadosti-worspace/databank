@@ -270,7 +270,7 @@ export interface EmployeeCityRow {
   city: string | null;
 }
 
-/** Pessoas de equipes com duas cidades (Supervisoras de base, Dados TI, Marketing) ou sem unidade */
+/** Pessoas de equipes com duas cidades (Supervisoras de base, Dados TI, Inteligência Comercial) ou sem unidade */
 export async function getEmployeeCities() {
   return apiFetch<{ people: EmployeeCityRow[] }>('/api/admin/employee-cities', { authType: 'admin' });
 }

@@ -47,7 +47,6 @@ describe('legacy card routing (mirrors getUnitRecords)', () => {
 
   it('everyone else follows the gestor', () => {
     expect(legacyUnitNameFor({ name: 'Vitoria Regina Lúcio da Silva', leader_id: 12 })).toBe('Loja Penedo');
-    expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: 15 })).toBe('Marketing');
     expect(legacyUnitNameFor({ name: 'Qualquer', leader_id: null })).toBeNull();
   });
 
@@ -91,6 +90,18 @@ describe('cards the RH can choose', () => {
     const choice = unitChoicesForLeader(6);
     expect(choice.required).toBe(true);
     expect(choice.options).toContain('Loja Penedo');
+  });
+
+  it('Inteligência Comercial (old Marketing) belongs to Leidiane (6), also for the old stored name', () => {
+    expect(UNIT_CARD_LEADER.get('Inteligência Comercial')).toBe(6);
+    expect(UNIT_CARD_LEADER.has('Marketing')).toBe(false);
+    for (const unit_name of ['Marketing', 'Inteligência Comercial']) {
+      expect(resolveUnitName({ name: 'Rosilene', leader_id: 6, unit_name })).toBe('Inteligência Comercial');
+      expect(resolveUnitName({ name: 'Rosilene', leader_id: 2, unit_name })).toBe('Logistica Penedo');
+    }
+    expect(unitChoicesForLeader(6).options).toContain('Inteligência Comercial');
+    // The store leaders she leads stay in their own stores
+    expect(resolveUnitName({ name: 'Maria Taciane Pereira Barbosa', leader_id: 6, unit_name: 'Loja Coruripe' })).toBe('Loja Coruripe');
   });
 
   it('ambiguous card names (two leaders) are not choosable', () => {
